@@ -4,46 +4,50 @@
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
-#include <string>
 #include <vector>
+#include <format>
 
-namespace mutils::picture
+namespace pic
 {
 namespace
 {
 
-using Byte = std::uint8_t;
-
 constexpr std::size_t FileHeaderSize = 14;
 constexpr std::size_t InfoHeaderSize = 40;
-constexpr std::uint32_t MaxHeaderNumber = 1u << 24;
 
-// picture with the rows stored top to bottom.
-struct Pixels
+struct Picture
 {
   std::size_t width = 0;
   std::size_t height = 0;
-  std::vector<Byte> rgb; // width * height * 3 bytes
+  std::vector<std::byte> rgb; // width * height * 3 bytes
 };
 
-std::vector<Byte> read_file(const std::filesystem::path &path)
+std::vector<std::byte> read_bytes(const std::filesystem::path &path)
 {
   std::ifstream file(path, std::ios::binary);
 
   if (!file) {
-    throw std::runtime_error("picture: cannot open file '" + path.string() + "'");
+    throw std::runtime_error(std::format("Cannot open file: {}", path.string()));
   }
 
-  return std::vector<Byte>(std::istreambuf_iterator<char>(file),
-                           std::istreambuf_iterator<char>());
+  const std::vector<char> raw{std::istreambuf_iterator<char>(file),
+                              std::istreambuf_iterator<char>()};
+
+  std::vector<std::byte> bytes(raw.size());
+
+  for (std::size_t i = 0; i < raw.size(); ++i) {
+    bytes[i] = std::byte{static_cast<unsigned char>(raw[i])};
+  }
+
+  return bytes;
 }
 
-std::uint16_t le_u16(const Byte *p)
+std::uint16_t le_u16(const std::byte *p)
 {
   return static_cast<std::uint16_t>(p[0] | (p[1] << 8));
 }
 
-std::uint32_t le_u32(const Byte *p)
+std::uint32_t le_u32(const std::byte *p)
 {
   return static_cast<std::uint32_t>(p[0]) |
          (static_cast<std::uint32_t>(p[1]) << 8) |
@@ -51,7 +55,7 @@ std::uint32_t le_u32(const Byte *p)
          (static_cast<std::uint32_t>(p[3]) << 24);
 }
 
-Pixels decode_bmp(const std::vector<Byte> &bytes)
+Picture decode_bmp(const std::vector<std::byte> &bytes)
 {
   if (bytes.size() < FileHeaderSize + InfoHeaderSize) {
     throw std::runtime_error("picture: truncated BMP header");
@@ -95,7 +99,7 @@ Pixels decode_bmp(const std::vector<Byte> &bytes)
     throw std::runtime_error("picture: truncated BMP pixel data");
   }
 
-  Pixels px;
+  Picture px;
   px.width = w;
   px.height = h;
   px.rgb.resize(w * h * 3);
@@ -118,129 +122,45 @@ Pixels decode_bmp(const std::vector<Byte> &bytes)
   return px;
 }
 
-std::size_t skip_space(const std::vector<Byte> &bytes, std::size_t pos)
+Picture get_picture(const std::vector<std::byte> &bytes)
 {
-  while (pos < bytes.size()) {
-    if (bytes[pos] == '#') {
-      while (pos < bytes.size() && bytes[pos] != '\n' && bytes[pos] != '\r') {
-        ++pos;
-      }
-    } else if (bytes[pos] == ' ' || bytes[pos] == '\t' || bytes[pos] == '\n' ||
-               bytes[pos] == '\r' || bytes[pos] == '\v' || bytes[pos] == '\f') {
-      ++pos;
-    } else {
-      break;
-    }
-  }
-
-  return pos;
-}
-
-std::uint32_t read_header_number(const std::vector<Byte> &bytes,
-                                 std::size_t &pos,
-                                 const char *what)
-{
-  pos = skip_space(bytes, pos);
-
-  if (pos >= bytes.size() || bytes[pos] < '0' || bytes[pos] > '9') {
-    throw std::runtime_error(std::string("picture: invalid PPM header (") + what +
-                             " expected)");
-  }
-
-  std::uint32_t value = 0;
-
-  while (pos < bytes.size() && bytes[pos] >= '0' && bytes[pos] <= '9') {
-    value = value * 10 + static_cast<std::uint32_t>(bytes[pos] - '0');
-    if (value > MaxHeaderNumber) {
-      throw std::runtime_error("picture: PPM header value is too large");
-    }
-    ++pos;
-  }
-
-  return value;
-}
-
-Pixels decode_ppm(const std::vector<Byte> &bytes)
-{
-  std::size_t pos = 2; // past the "P6" magic
-
-  const auto width = read_header_number(bytes, pos, "width");
-  const auto height = read_header_number(bytes, pos, "height");
-  const auto maxval = read_header_number(bytes, pos, "maximum value");
-
-  if (width == 0 || height == 0) {
-    throw std::runtime_error("picture: empty PPM picture");
-  }
-  if (maxval != 255) {
-    throw std::runtime_error("picture: only 8 bit PPM pictures are supported");
-  }
-
-  // exactly one whitespace byte separates the header from the pixel data.
-  if (pos >= bytes.size()) {
-    throw std::runtime_error("picture: truncated PPM header");
-  }
-  ++pos;
-
-  const auto nelem =
-      static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3;
-
-  if (bytes.size() - pos < nelem) {
-    throw std::runtime_error("picture: truncated PPM pixel data");
-  }
-
-  Pixels px;
-  px.width = width;
-  px.height = height;
-  px.rgb.assign(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
-                bytes.begin() + static_cast<std::ptrdiff_t>(pos + nelem));
-
-  return px;
-}
-
-Pixels decode(const std::vector<Byte> &bytes)
-{
-  if (bytes.size() >= 2 && bytes[0] == 'B' && bytes[1] == 'M') {
+  if (bytes.size() >= 2 && bytes[0] == std::byte{'B'} &&
+      bytes[1] == std::byte{'M'}) {
     return decode_bmp(bytes);
   }
 
-  if (bytes.size() >= 2 && bytes[0] == 'P' && bytes[1] == '6') {
-    return decode_ppm(bytes);
-  }
-
-  throw std::runtime_error(
-      "picture: unsupported picture format, expected BMP or PPM (P6)");
+  throw std::runtime_error("picture: unsupported picture format, expected BMP");
 }
 
 } // namespace
 
 template <typename T>
-Channels<T> load(const std::filesystem::path &path)
+RGBChannels<T> RGBChannels<T>::load(const std::filesystem::path &path)
 {
-  const auto pixels = decode(read_file(path));
+  const auto pixels = get_picture(read_bytes(path));
 
-  Channels<T> res{
-      .red = Matrix2x<T>(pixels.height, pixels.width),
-      .green = Matrix2x<T>(pixels.height, pixels.width),
-      .blue = Matrix2x<T>(pixels.height, pixels.width),
-  };
+  RGBChannels<T> res{Matrix2x<T>(pixels.height, pixels.width),
+                     Matrix2x<T>(pixels.height, pixels.width),
+                     Matrix2x<T>(pixels.height, pixels.width)};
 
-  for (std::size_t i = 0; i < pixels.height; ++i) {
-    for (std::size_t j = 0; j < pixels.width; ++j) {
-      const auto *pixel = &pixels.rgb[(i * pixels.width + j) * 3];
+  for (auto i = 0uz; i < pixels.height; ++i) {
+    for (auto j = 0uz; j < pixels.width; ++j) {
+      const auto pix = &pixels.rgb[(i * pixels.width + j) * 3];
 
-      res.red(i, j) = static_cast<T>(pixel[0]);
-      res.green(i, j) = static_cast<T>(pixel[1]);
-      res.blue(i, j) = static_cast<T>(pixel[2]);
+      res.red(i, j) = static_cast<T>(std::to_integer<unsigned char>(pix[0]));
+      res.green(i, j) = static_cast<T>(std::to_integer<unsigned char>(pix[1]));
+      res.blue(i, j) = static_cast<T>(std::to_integer<unsigned char>(pix[2]));
     }
   }
 
   return res;
 }
 
-template Channels<unsigned char> load(const std::filesystem::path &);
-template Channels<float> load(const std::filesystem::path &);
-template Channels<double> load(const std::filesystem::path &);
-template Channels<mfloat> load(const std::filesystem::path &);
-template Channels<mdouble> load(const std::filesystem::path &);
+template RGBChannels<unsigned char>
+RGBChannels<unsigned char>::load(const std::filesystem::path &);
+template RGBChannels<float> RGBChannels<float>::load(const std::filesystem::path &);
+template RGBChannels<double> RGBChannels<double>::load(const std::filesystem::path &);
+template RGBChannels<mfloat> RGBChannels<mfloat>::load(const std::filesystem::path &);
+template RGBChannels<mdouble> RGBChannels<mdouble>::load(const std::filesystem::path &);
 
-} // namespace mutils::picture
+} // namespace pic

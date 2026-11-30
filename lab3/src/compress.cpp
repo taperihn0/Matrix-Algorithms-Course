@@ -24,8 +24,12 @@ SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta)
 
   auto res = SvdDecompMatrices<T>();
 
-  if (rows == 0 || cols == 0 || b == 0 || delta < 0) {
+  if (rows == 0 || cols == 0 || b == 0) {
     return res;
+  }
+
+  else if (delta < 0) {
+    throw std::runtime_error("Delta argument have to be non-negative");
   }
 
   auto r = Matrix2x<T>(m);
@@ -113,27 +117,30 @@ void compress_impl(const Matrix2xView<T>& m,
                    T delta,
                    std::size_t rank_limit)
 {
-  const auto rows = m.rows();
-  const auto cols = m.cols();
-
   node.is_leaf = false;
   node.view = m;
 
-  // compute svd and stop on conditions
   const auto factorize = svd(m, rank_limit, delta);
 
-  if (factorize.b > rank_limit || factorize.sigma.back() < delta) {
-    node = QuadNode<T>::leaf(factorize);
+  if (factorize.sigma.size() < rank_limit) {
+    node = QuadNode<T>::leaf(m, factorize);
     return;
   }
 
-  const auto rows_d2 = rows / 2;
-  const auto cols_d2 = cols / 2;
+  const auto rows = m.rows();
+  const auto cols = m.cols();
 
-  auto m11 = m.submatrix_view(0, 0, rows_d2, cols_d2);
-  auto m12 = m.submatrix_view(0, cols_d2 + 1, rows_d2, cols_d2);
-  auto m21 = m.submatrix_view(rows_d2 + 1, 0, rows_d2, cols_d2);
-  auto m22 = m.submatrix_view(rows_d2 + 1, cols_d2 + 1, rows_d2, cols_d2);
+  const auto rtop = rows / 2;
+  const auto rbottom = rows - rtop;
+  const auto cleft = cols / 2;
+  const auto cright = cols - cleft;
+
+  auto m11 = m.submatrix_view(0, 0, rtop, cleft);
+  auto m12 = m.submatrix_view(0, cleft, rtop, cright);
+  auto m21 = m.submatrix_view(rtop, 0, rbottom, cleft);
+  auto m22 = m.submatrix_view(rtop, cleft, rbottom, cright);
+
+  node.children.resize(4);
 
   compress_impl(m11, node.children[0], delta, rank_limit);
   compress_impl(m12, node.children[1], delta, rank_limit);
@@ -175,5 +182,14 @@ template SvdDecompMatrices<mfloat> svd(const Matrix2x<mfloat> &,
                                        std::size_t, mfloat);
 template SvdDecompMatrices<mdouble> svd(const Matrix2x<mdouble> &,
                                         std::size_t, mdouble);
+
+template CompressTree<float> compress(const Matrix2x<float> &, float,
+                                      std::size_t);
+template CompressTree<double> compress(const Matrix2x<double> &, double,
+                                       std::size_t);
+template CompressTree<mfloat> compress(const Matrix2x<mfloat> &, mfloat,
+                                       std::size_t);
+template CompressTree<mdouble> compress(const Matrix2x<mdouble> &, mdouble,
+                                        std::size_t);
 
 } // namespace mutils::compress

@@ -2,13 +2,17 @@
 
 #include "compress.hpp"
 #include "lab1/src/matrix.hpp"
+#include "picture.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,6 +45,20 @@ using ChannelPicture = Matrix2x<std::uint8_t>;
 
 #ifndef LAB3_SVD_TEST_DATA_FILE
 #define LAB3_SVD_TEST_DATA_FILE "tests/data/svd_cases.txt"
+#endif
+
+#ifndef LAB3_PICTURE_ASSET_FILE
+#define LAB3_PICTURE_ASSET_FILE "assets/lena_512.bmp"
+#endif
+
+// the reference pictures used by the compression tests, small enough to keep
+// the svd cost in a debug build reasonable.
+#ifndef LAB3_COMPRESS_PICTURE_FILE
+#define LAB3_COMPRESS_PICTURE_FILE "assets/lena_51.bmp"
+#endif
+
+#ifndef LAB3_COMPRESS_PICTURE_FILE_102
+#define LAB3_COMPRESS_PICTURE_FILE_102 "assets/lena_102.bmp"
 #endif
 
 // tolerance of the singular values, relative to their magnitude.
@@ -308,8 +326,475 @@ static void test_svd_cases() {
   }
 }
 
+// compress tests.
+struct CompressStats
+{
+  std::size_t leaves = 0;
+  std::size_t covered = 0;
+  double max_error = 0.0;
+};
+
+// error of the rank k approximation of a leaf's own entries.
+static double leaf_reconstruction_error(
+    const mutils::compress::SvdDecompMatrices<double> &decomp,
+    const Matrix2xView<double> &view) {
+  double max_error = 0.0;
+
+  for (std::size_t i = 0; i < view.rows(); ++i) {
+    for (std::size_t j = 0; j < view.cols(); ++j) {
+      double sum = 0.0;
+
+      for (std::size_t k = 0; k < decomp.sigma.size(); ++k) {
+        sum += decomp.sigma[k] * decomp.u(i, k) * decomp.v_trans(k, j);
+      }
+
+      max_error = std::max(max_error, std::abs(sum - view(i, j)));
+    }
+  }
+
+  return max_error;
+}
+
+// walks the tree together with the block each node is supposed to cover.
+static void check_compress_node(const mutils::compress::QuadNode<double> &node,
+                                const Matd &m, std::size_t row, std::size_t col,
+                                std::size_t rows, std::size_t cols,
+                                std::size_t rank_limit, CompressStats &stats) {
+  CHECK(node.view.rows() == rows);
+  CHECK(node.view.cols() == cols);
+
+  // every node has to see its own block of the source matrix.
+  double view_error = 0.0;
+
+  for (std::size_t i = 0; i < rows; ++i) {
+    for (std::size_t j = 0; j < cols; ++j) {
+      const double diff = node.view(i, j) - m(row + i, col + j);
+      view_error = std::max(view_error, std::abs(diff));
+    }
+  }
+
+  CHECK_LE(view_error, 0.0, "compress node view");
+
+  if (node.is_leaf) {
+    ++stats.leaves;
+    stats.covered += rows * cols;
+
+    CHECK(node.children.empty());
+    CHECK(node.svd_decomp.has_value());
+
+    if (!node.svd_decomp) {
+      return;
+    }
+
+    const auto &decomp = *node.svd_decomp;
+
+    CHECK(decomp.sigma.size() <= rank_limit);
+    CHECK(decomp.b == decomp.sigma.size());
+    CHECK(decomp.u.rows() == rows);
+    CHECK(decomp.u.cols() == decomp.sigma.size());
+    CHECK(decomp.v_trans.rows() == decomp.sigma.size());
+    CHECK(decomp.v_trans.cols() == cols);
+
+    for (const double sigma : decomp.sigma) {
+      CHECK(sigma > 0.0);
+    }
+
+    stats.max_error =
+        std::max(stats.max_error,
+                 leaf_reconstruction_error(decomp, node.view));
+    return;
+  }
+
+  CHECK(!node.svd_decomp.has_value());
+  CHECK(node.children.size() == 4);
+
+  if (node.children.size() != 4) {
+    return;
+  }
+
+  const auto rows_top = rows / 2;
+  const auto cols_left = cols / 2;
+
+  check_compress_node(node.children[0], m, row, col, rows_top, cols_left,
+                      rank_limit, stats);
+  check_compress_node(node.children[1], m, row, col + cols_left, rows_top,
+                      cols - cols_left, rank_limit, stats);
+  check_compress_node(node.children[2], m, row + rows_top, col, rows - rows_top,
+                      cols_left, rank_limit, stats);
+  check_compress_node(node.children[3], m, row + rows_top, col + cols_left,
+                      rows - rows_top, cols - cols_left, rank_limit, stats);
+}
+
+// the tree keeps the matrix it was built from and its root covers all of it.
+static void test_compress_root_view() {
+  const Matd m{{4, 7, 1, 9}, {2, 5, 8, 3}, {6, 1, 4, 8}, {3, 9, 2, 5}};
+  const auto tree = mutils::compress::compress(m, 1.0, 2);
+
+  CHECK(&tree.compressed.get() == &m);
+  CHECK(tree.root.view.rows() == m.rows());
+  CHECK(tree.root.view.cols() == m.cols());
+
+  double max_error = 0.0;
+
+  for (std::size_t i = 0; i < m.rows(); ++i) {
+    for (std::size_t j = 0; j < m.cols(); ++j) {
+      max_error = std::max(max_error, std::abs(tree.root.view(i, j) - m(i, j)));
+    }
+  }
+
+  CHECK_LE(max_error, 0.0, "compress root view");
+}
+
+// every leaf holds a decomposition within the rank limit and approximates its
+// own block within the dropped singular values, which are all below delta.
+static void test_compress_leaves() {
+  const Matd m{{158, 247, 122, 132, 9, 169, 230, 19},
+               {199, 202, 207, 95, 24, 6, 85, 44},
+               {153, 81, 100, 243, 203, 212, 47, 14},
+               {233, 88, 52, 180, 7, 130, 89, 34},
+               {53, 120, 124, 175, 127, 153, 164, 179},
+               {113, 13, 21, 200, 233, 84, 254, 147},
+               {142, 56, 74, 230, 82, 200, 22, 48},
+               {107, 187, 146, 16, 12, 247, 188, 139}};
+  constexpr double delta = 1e-6;
+  constexpr std::size_t rank_limit = 2;
+  const auto tree = mutils::compress::compress(m, delta, rank_limit);
+
+  CompressStats stats;
+
+  check_compress_node(tree.root, m, 0, 0, m.rows(), m.cols(), rank_limit,
+                      stats);
+
+  std::cout << "[TESTS] compress 8x8 leaves=" << stats.leaves
+            << " covered=" << stats.covered
+            << " leaf_err=" << stats.max_error << '\n';
+
+  CHECK(stats.leaves > 0);
+  // splitting may not drop or duplicate entries.
+  CHECK(stats.covered == m.rows() * m.cols());
+  CHECK_LE(stats.max_error,
+           delta * std::sqrt(static_cast<double>(rank_limit)),
+           "compress leaf reconstruction");
+}
+
+// a block whose singular values all sit below delta is a leaf of rank 0.
+static void test_compress_insignificant_block() {
+  const Matd m{{0, 0}, {0, 0}};
+  const auto tree = mutils::compress::compress(m, 1e-3, 2);
+
+  CHECK(tree.root.is_leaf);
+  CHECK(tree.root.children.empty());
+  CHECK(tree.root.svd_decomp.has_value());
+
+  if (tree.root.svd_decomp) {
+    CHECK(tree.root.svd_decomp->sigma.empty());
+    CHECK(tree.root.svd_decomp->b == 0);
+  }
+}
+
+// a rank one block below the rank limit is a single leaf, without splitting.
+static void test_compress_low_rank_block() {
+  const Matd m{{1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}};
+  const auto tree = mutils::compress::compress(m, 1e-9, 2);
+
+  CHECK(tree.root.is_leaf);
+  CHECK(tree.root.children.empty());
+  CHECK(tree.root.svd_decomp.has_value());
+
+  if (tree.root.svd_decomp) {
+    CHECK(tree.root.svd_decomp->sigma.size() == 1);
+    CHECK(tree.root.svd_decomp->b == 1);
+  }
+}
+
+// writes a 24 bit bottom up bmp where every pixel has the given color.
+static void write_solid_bmp(const std::filesystem::path &path,
+                            std::size_t width, std::size_t height,
+                            std::uint8_t red, std::uint8_t green,
+                            std::uint8_t blue) {
+  constexpr std::size_t bytes_pp = 3;
+  constexpr std::size_t header_size = 54;
+
+  // bmp rows are padded to a multiple of 4 bytes.
+  const std::size_t stride = ((width * bytes_pp + 3) / 4) * 4;
+  const std::size_t pixel_bytes = stride * height;
+
+  std::vector<std::uint8_t> bytes(header_size + pixel_bytes, 0);
+
+  const auto put_u32 = [&bytes](std::size_t at, std::uint32_t value) {
+    for (std::size_t i = 0; i < 4; ++i) {
+      bytes[at + i] = static_cast<std::uint8_t>((value >> (8 * i)) & 0xFF);
+    }
+  };
+
+  bytes[0] = 'B';
+  bytes[1] = 'M';
+  put_u32(2, static_cast<std::uint32_t>(bytes.size()));
+  put_u32(10, header_size);  // pixel data offset
+  put_u32(14, 40);           // info header size
+  put_u32(18, static_cast<std::uint32_t>(width));
+  put_u32(22, static_cast<std::uint32_t>(height));
+  bytes[26] = 1;   // color planes
+  bytes[28] = 24;  // bits per pixel
+  put_u32(34, static_cast<std::uint32_t>(pixel_bytes));
+
+  for (std::size_t row = 0; row < height; ++row) {
+    for (std::size_t x = 0; x < width; ++x) {
+      auto *pixel = &bytes[header_size + row * stride + x * bytes_pp];
+
+      // bmp stores the channels in bgr order.
+      pixel[0] = blue;
+      pixel[1] = green;
+      pixel[2] = red;
+    }
+  }
+
+  std::ofstream file(path, std::ios::binary);
+  file.write(reinterpret_cast<const char *>(bytes.data()),
+             static_cast<std::streamsize>(bytes.size()));
+  file.close();
+
+  CHECK(static_cast<bool>(file));
+}
+
+// a solid color bmp becomes three constant channels.
+static void test_picture_solid_color() {
+  // not a multiple of 4, so the rows of the file are padded.
+  constexpr std::size_t width = 3;
+  constexpr std::size_t height = 2;
+  constexpr std::uint8_t red = 17;
+  constexpr std::uint8_t green = 200;
+  constexpr std::uint8_t blue = 250;
+
+  const auto path =
+      std::filesystem::temp_directory_path() / "lab3_solid_color.bmp";
+
+  write_solid_bmp(path, width, height, red, green, blue);
+
+  try {
+    const auto channels = pic::RGBChannels<double>::load(path);
+    std::filesystem::remove(path);
+
+    const auto &r = channels.red;
+    const auto &g = channels.green;
+    const auto &b = channels.blue;
+
+    CHECK(r.rows() == height);
+    CHECK(r.cols() == width);
+    CHECK(g.rows() == height);
+    CHECK(g.cols() == width);
+    CHECK(b.rows() == height);
+    CHECK(b.cols() == width);
+
+    double max_error = 0.0;
+
+    for (std::size_t i = 0; i < height; ++i) {
+      for (std::size_t j = 0; j < width; ++j) {
+        max_error = std::max(max_error, std::abs(r(i, j) - red));
+        max_error = std::max(max_error, std::abs(g(i, j) - green));
+        max_error = std::max(max_error, std::abs(b(i, j) - blue));
+      }
+    }
+
+    std::cout << "[TESTS] picture " << width << 'x' << height
+              << " solid bmp err=" << max_error << '\n';
+
+    CHECK_LE(max_error, 0.0, "picture solid color");
+  } catch (const std::exception &e) {
+    std::filesystem::remove(path);
+    ++g_failures;
+    std::cerr << "FAILED: picture solid color: " << e.what() << '\n';
+  }
+}
+
+// the reference picture keeps its size and every channel stays in the 8 bit
+// value range.
+static void test_picture_asset_channels() {
+  const std::filesystem::path path = LAB3_PICTURE_ASSET_FILE;
+
+  if (!std::filesystem::exists(path)) {
+    std::cout << "[TESTS] picture asset missing, skipped: " << path << '\n';
+    return;
+  }
+
+  constexpr std::size_t size = 512;
+
+  try {
+    const auto channels = pic::RGBChannels<double>::load(path);
+
+    double min_value = std::numeric_limits<double>::max();
+    double max_value = std::numeric_limits<double>::lowest();
+
+    const auto scan = [&](const auto &mat) {
+      CHECK(mat.rows() == size);
+      CHECK(mat.cols() == size);
+
+      for (std::size_t i = 0; i < mat.rows(); ++i) {
+        for (std::size_t j = 0; j < mat.cols(); ++j) {
+          min_value = std::min(min_value, mat(i, j));
+          max_value = std::max(max_value, mat(i, j));
+        }
+      }
+    };
+
+    scan(channels.red);
+    scan(channels.green);
+    scan(channels.blue);
+
+    std::cout << "[TESTS] picture asset " << LAB3_PICTURE_ASSET_FILE
+              << " min=" << min_value << " max=" << max_value << '\n';
+
+    CHECK(min_value >= 0.0);
+    CHECK(max_value <= 255.0);
+  } catch (const std::exception &e) {
+    ++g_failures;
+    std::cerr << "FAILED: picture asset " << LAB3_PICTURE_ASSET_FILE << ": "
+              << e.what() << '\n';
+  }
+}
+
+// sums the rank truncated blocks of a compression tree back into a picture.
+static void reconstruct_node(const mutils::compress::QuadNode<double> &node,
+                             Matrix2x<double> &out, std::size_t row,
+                             std::size_t col, CompressStats &stats) {
+  if (node.is_leaf) {
+    ++stats.leaves;
+    stats.covered += node.view.rows() * node.view.cols();
+
+    if (!node.svd_decomp) {
+      return;
+    }
+
+    const auto &decomp = *node.svd_decomp;
+
+    for (std::size_t i = 0; i < node.view.rows(); ++i) {
+      for (std::size_t j = 0; j < node.view.cols(); ++j) {
+        double sum = 0.0;
+
+        for (std::size_t k = 0; k < decomp.sigma.size(); ++k) {
+          sum += decomp.sigma[k] * decomp.u(i, k) * decomp.v_trans(k, j);
+        }
+
+        out(row + i, col + j) = sum;
+      }
+    }
+
+    return;
+  }
+
+  CHECK(node.children.size() == 4);
+
+  if (node.children.size() != 4) {
+    return;
+  }
+
+  const auto rows_top = node.children[0].view.rows();
+  const auto cols_left = node.children[0].view.cols();
+
+  reconstruct_node(node.children[0], out, row, col, stats);
+  reconstruct_node(node.children[1], out, row, col + cols_left, stats);
+  reconstruct_node(node.children[2], out, row + rows_top, col, stats);
+  reconstruct_node(node.children[3], out, row + rows_top, col + cols_left,
+                   stats);
+}
+
+// compresses the reference picture channel by channel and rounds the result
+// back to 8 bit integers: the values have to stay in [0, 255] and the error
+// has to be below the singular values the compression dropped.
+static void test_compress_picture(const std::filesystem::path &path) {
+
+  if (!std::filesystem::exists(path)) {
+    std::cout << "[TESTS] picture asset missing, skipped: " << path << '\n';
+    return;
+  }
+
+  constexpr double delta = 1.0;
+  constexpr std::size_t rank_limit = 8;
+  // a leaf only keeps the singular values above delta, and at most
+  // rank_limit of them, so the dropped part is bounded by delta * sqrt(rank_limit).
+  // rounding to an integer adds half a unit.
+  constexpr double error_limit =
+      delta * std::sqrt(static_cast<double>(rank_limit)) + 0.5;
+
+  try {
+    const auto channels = pic::RGBChannels<double>::load(path);
+
+    const auto compress_channel = [&](const auto &channel, const char *name) {
+      const auto tree =
+          mutils::compress::compress(channel, delta, rank_limit);
+
+      Matrix2x<double> reconstructed(channel.rows(), channel.cols());
+      CompressStats stats;
+
+      reconstruct_node(tree.root, reconstructed, 0, 0, stats);
+
+      ChannelPicture quantized(channel.rows(), channel.cols());
+      long long outside = 0;
+      double min_value = std::numeric_limits<double>::max();
+      double max_value = std::numeric_limits<double>::lowest();
+      double max_error = 0.0;
+
+      for (std::size_t i = 0; i < channel.rows(); ++i) {
+        for (std::size_t j = 0; j < channel.cols(); ++j) {
+          const double value = reconstructed(i, j);
+
+          min_value = std::min(min_value, value);
+          max_value = std::max(max_value, value);
+
+          // the compressed picture is stored as 8 bit integers.
+          auto rounded = std::llround(value);
+
+          if (rounded < 0 || rounded > 255) {
+            ++outside;
+          }
+
+          rounded = std::clamp<long long>(rounded, 0, 255);
+          quantized(i, j) = static_cast<std::uint8_t>(rounded);
+
+          const auto original =
+              static_cast<long long>(std::llround(channel(i, j)));
+          const double diff = static_cast<double>(rounded - original);
+
+          max_error = std::max(max_error, std::abs(diff));
+        }
+      }
+
+      std::cout << "[TESTS] compress picture " << path.filename().string()
+                << ' ' << name
+                << ' ' << channel.rows() << 'x' << channel.cols()
+                << " leaves=" << stats.leaves << " err=" << max_error
+                << " outside=" << outside << " range=[" << min_value << ", "
+                << max_value << "]\n";
+
+      CHECK(stats.leaves > 0);
+      // the leaves have to cover every pixel exactly once.
+      CHECK(stats.covered == channel.rows() * channel.cols());
+      CHECK_LE(max_error, error_limit, "compress picture round trip");
+      // even before rounding the reconstruction may only leave the valid
+      // integer range by the dropped part of the decomposition.
+      CHECK(min_value >= -error_limit);
+      CHECK(max_value <= 255.0 + error_limit);
+    };
+
+    compress_channel(channels.red, "red");
+    compress_channel(channels.green, "green");
+    compress_channel(channels.blue, "blue");
+  } catch (const std::exception &e) {
+    ++g_failures;
+    std::cerr << "FAILED: compress picture: " << e.what() << '\n';
+  }
+}
+
 inline int run_tests() {
   test_svd_cases();
+  test_compress_root_view();
+  test_compress_leaves();
+  test_compress_insignificant_block();
+  test_compress_low_rank_block();
+  test_picture_solid_color();
+  test_picture_asset_channels();
+  test_compress_picture(LAB3_COMPRESS_PICTURE_FILE);
+  test_compress_picture(LAB3_COMPRESS_PICTURE_FILE_102);
   return g_failures;
 }
 

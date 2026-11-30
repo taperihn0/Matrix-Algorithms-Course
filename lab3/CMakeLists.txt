@@ -38,7 +38,10 @@ add_executable(MatrixCompressLab
 
 target_link_libraries(MatrixCompressLab PRIVATE lab3MatrixLib)
 
-# Fixed svd test cases read by src/tests.hpp (Debug builds only).
+# Fixed svd and picture test cases read by src/tests.hpp (Debug builds only).
 target_compile_definitions(MatrixCompressLab PRIVATE
     LAB3_SVD_TEST_DATA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/svd_cases.txt"
+    LAB3_PICTURE_ASSET_FILE="${CMAKE_CURRENT_SOURCE_DIR}/assets/lena_512.bmp"
+    LAB3_COMPRESS_PICTURE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/assets/lena_51.bmp"
+    LAB3_COMPRESS_PICTURE_FILE_102="${CMAKE_CURRENT_SOURCE_DIR}/assets/lena_102.bmp"
 )

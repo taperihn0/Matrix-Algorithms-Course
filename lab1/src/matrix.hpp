@@ -40,7 +40,8 @@ public:
   ~Matrix2x();
 
   Matrix2xView<T> submatrix_view(size_type start_row, size_type start_col,
-                                 size_type view_rows, size_type view_cols);
+                                 size_type view_rows,
+                                 size_type view_cols) const;
 
   size_type rows() const;
   size_type cols() const;
@@ -115,7 +116,8 @@ public:
                size_type orig_col, size_type view_rows, size_type view_cols);
 
   Matrix2xView<T> submatrix_view(size_type start_row, size_type start_col,
-                                 size_type view_rows, size_type view_cols);
+                                 size_type view_rows,
+                                 size_type view_cols) const;
 
   size_type rows() const;
   size_type cols() const;
@@ -277,7 +279,7 @@ inline Matrix2x<T>::~Matrix2x() {
 template <typename T>
 inline Matrix2xView<T>
 Matrix2x<T>::submatrix_view(size_type start_row, size_type start_col,
-                            size_type view_rows, size_type view_cols) {
+                            size_type view_rows, size_type view_cols) const {
   return Matrix2xView<T>(data(), cols(), start_row, start_col, view_rows,
                          view_cols);
 }
@@ -563,9 +565,10 @@ inline Matrix2xView<T>::Matrix2xView(const Matrix2xView &other,
 template <typename T>
 inline Matrix2xView<T>
 Matrix2xView<T>::submatrix_view(size_type start_row, size_type start_col,
-                                size_type view_rows, size_type view_cols) {
-  return Matrix2xView<T>(data(), m_orig_cols, start_row, start_col, view_rows,
-                         view_cols);
+                                size_type view_rows, size_type view_cols) const {
+  // offsets are relative to this view, so the parent's offset has to be added.
+  return Matrix2xView<T>(data(), m_orig_cols, m_start_row + start_row,
+                         m_start_col + start_col, view_rows, view_cols);
 }
 
 template <typename T>
