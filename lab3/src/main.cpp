@@ -17,6 +17,24 @@ int main() {
 
   auto eigen_values = mutils::compress::svd(img.red, pow(2.0, k), 1e-6).sigma;
 
+#pragma omp parallel sections
+  {
+#pragma omp section
+    {
+      auto svd_r = mutils::compress::svd(img.red, pow(2.0, k), 1e-6).sigma;
+    }
+
+#pragma omp section
+    {
+      auto svd_g = mutils::compress::svd(img.green, pow(2.0, k), 1e-6).sigma;
+    }
+
+#pragma omp section
+    {
+      auto svd_b = mutils::compress::svd(img.blue, pow(2.0, k), 1e-6).sigma;
+    }
+  }
+
   std::cout << "Sigma: ";
   for (const auto &value : eigen_values) {
     std::cout << value << " ";
