@@ -1,0 +1,143 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[polish]{babel}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+
+\geometry{margin=2.2cm}
+
+\title{\textbf{Sprawozdanie: Algorytmy Macierzowe --- Inverse, LU oraz Inverse Laderman}}
+\author{Kajetan Serweciński}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section{Inverse}
+
+\begin{algorithm}[H]
+\caption{Rekurencyjne Odwracanie Macierzy (Podział $2 \times 2$)}\label{alg:inv_2x2}
+\begin{algorithmic}[1]
+\Function{Inverse}{$A$, $\text{mul\_type}$}
+    \State $n \gets \text{rows}(A)$
+    \If{$n = 1$}
+        \State \Return $[[1 / A_{00}]]$
+    \EndIf
+    \State $n_1 \gets \lfloor n/2 \rfloor, \quad n_2 \gets n - n_1$
+    \State Podziel $A$ na 4 podbloki: $A_{11} (n_1 \times n_1), A_{12} (n_1 \times n_2), A_{21} (n_2 \times n_1), A_{22} (n_2 \times n_2)$
+    \State $X_{11} \gets \Call{Inverse}{A_{11}, \text{mul\_type}}$
+    \State $S_{22} \gets A_{22} - \Call{Mul}{A_{21}, X_{11}, \text{mul\_type}} \cdot A_{12}$ \Comment{Dopełnienie Schura}
+    \State $B_{22} \gets \Call{Inverse}{S_{22}, \text{mul\_type}}$
+    \State $B_{12} \gets -X_{11} \cdot A_{12} \cdot B_{22}$
+    \State $B_{21} \gets -B_{22} \cdot A_{21} \cdot X_{11}$
+    \State $B_{11} \gets X_{11} - B_{12} \cdot A_{21} \cdot X_{11}$
+    \State \Return Złożona macierz $B = \begin{bmatrix} B_{11} & B_{12} \\ B_{21} & B_{22} \end{bmatrix}$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\noindent\textbf{Opis:}\\
+Algorytm realizuje rekurencyjne odwracanie macierzy kwadratowej poprzez podział na cztery podbloki w schemacie $2 \times 2$. Wiodący blok $A_{11}$ oraz wyznaczone dopełnienie Schura $S_{22} = A_{22} - A_{21} A_{11}^{-1} A_{12}$ są odwracane rekurencyjnie przy pomocy kolejnych wywołań funkcji. Pozostałe bloki macierzy odwrotnej wyznaczane są za pomocą iloczynów wyliczonych podmacierzy z wykorzystaniem zadanego algorytmu mnożenia (np. Binet, Strassen).
+
+\vspace{0.8em}
+\section{LU}
+
+\begin{algorithm}[H]
+\caption{Rekurencyjna Blokowa Dekompozycja LU}\label{alg:block_lu}
+\begin{algorithmic}[1]
+\Function{LU}{$A$, $\text{mul\_type}$}
+    \State $n \gets \text{rows}(A)$
+    \If{$n = 1$}
+        \State \Return $([[1]], [[A_{00}]])$
+    \EndIf
+    \State $n_1 \gets \lfloor n/2 \rfloor, \quad n_2 \gets n - n_1$
+    \State Podziel $A$ na 4 podbloki: $A_{11}, A_{12}, A_{21}, A_{22}$
+    \State $(L_{11}, U_{11}) \gets \Call{LU}{A_{11}, \text{mul\_type}}$
+    \State $U_{11}^{-1} \gets \Call{Inverse}{U_{11}, \text{mul\_type}}$
+    \State $L_{21} \gets \Call{Mul}{A_{21}, U_{11}^{-1}, \text{mul\_type}}$
+    \State $L_{11}^{-1} \gets \Call{Inverse}{L_{11}, \text{mul\_type}}$
+    \State $U_{12} \gets \Call{Mul}{L_{11}^{-1}, A_{12}, \text{mul\_type}}$
+    \State $S \gets A_{22} - \Call{Mul}{L_{21}, U_{12}, \text{mul\_type}}$ \Comment{Dopełnienie Schura}
+    \State $(L_{22}, U_{22}) \gets \Call{LU}{S, \text{mul\_type}}$
+    \State Złóż $L = \begin{bmatrix} L_{11} & 0 \\ L_{21} & L_{22} \end{bmatrix}$ oraz $U = \begin{bmatrix} U_{11} & U_{12} \\ 0 & U_{22} \end{bmatrix}$
+    \State \Return $(L, U)$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\noindent\textbf{Opis:}\\
+Blokowa dekompozycja LU wyznacza macierz dolnotrójkątną $L$ z jedynkami na przekątnej oraz górnotrójkątną $U$ w oparciu o podział macierzy na cztery bloki. W pierwszym kroku rekurencyjnie faktoryzowany jest blok $A_{11}$, po czym odwracane są bloki $L_{11}$ i $U_{11}$ w celu obliczenia bloków pozaprzekątnych $L_{21} = A_{21} U_{11}^{-1}$ oraz $U_{12} = L_{11}^{-1} A_{12}$. Na koniec rekurencyjnej dekompozycji poddawane jest dopełnienie Schura $S = A_{22} - L_{21} U_{12}$, co pozwala skompletować wynikowe macierze trójkątne $L$ i $U$.
+
+\vspace{0.8em}
+\section{Inverse Laderman}
+
+\begin{algorithm}[H]
+\caption{Rekurencyjne Odwracanie Macierzy Blokowej $3 \times 3$ z Paddingiem}\label{alg:inv_laderman}
+\begin{algorithmic}[1]
+\Function{InverseLaderman}{$A$}
+    \State $n \gets \text{rows}(A)$
+    \If{$n = 1$} \Return $[[1 / A_{00}]]$ \EndIf
+    \If{$n = 2$} \Return analityczna macierz odwrotna $2 \times 2$ \EndIf
+    \State $n_1 \gets \lfloor n/3 \rfloor, \quad n_2 \gets \lfloor n/3 \rfloor, \quad n_3 \gets n - n_1 - n_2$
+    \State Podziel $A$ na siatkę $3 \times 3$ bloków: $A_{ij}$ dla $i, j \in \{1, 2, 3\}$
+    \State \textbf{Mnożenie z paddingiem:} $\Call{MulPad}{X_{p \times q}, Y_{q \times r}}$ dopadowuje $X, Y$ zerami do rozmiaru $m \times m$ ($m = \max(p, q, r)$), mnoży algorytmem Ladermana (23 mnożenia) i wycina blok $p \times r$.
+    \State $X_1 \gets \Call{InverseLaderman}{A_{11}}$
+    \State $L_{21} \gets \Call{MulPad}{A_{21}, X_1}, \; L_{31} \gets \Call{MulPad}{A_{31}, X_1}, \; U_{12} \gets \Call{MulPad}{X_1, A_{12}}, \; U_{13} \gets \Call{MulPad}{X_1, A_{13}}$
+    \State $S_{22} \gets A_{22} - \Call{MulPad}{L_{21}, A_{12}}, \quad S_{23} \gets A_{23} - \Call{MulPad}{L_{21}, A_{13}}$
+    \State $S_{32} \gets A_{32} - \Call{MulPad}{L_{31}, A_{12}}, \quad S_{33} \gets A_{33} - \Call{MulPad}{L_{31}, A_{13}}$
+    \State $X_2 \gets \Call{InverseLaderman}{S_{22}}$
+    \State $L_{32} \gets \Call{MulPad}{S_{32}, X_2}, \quad U_{23} \gets \Call{MulPad}{X_2, S_{23}}$
+    \State $S_{33}' \gets S_{33} - \Call{MulPad}{L_{32}, S_{23}}$
+    \State $X_3 \gets \Call{InverseLaderman}{S_{33}'}$
+    \State $\tilde{L}_{21} \gets -L_{21}, \quad \tilde{L}_{32} \gets -L_{32}, \quad \tilde{L}_{31} \gets \Call{MulPad}{L_{32}, L_{21}} - L_{31}$
+    \State $\tilde{U}_{12} \gets -U_{12}, \quad \tilde{U}_{23} \gets -U_{23}, \quad \tilde{U}_{13} \gets \Call{MulPad}{U_{12}, U_{23}} - U_{13}$
+    \State Wyznacz $W = \tilde{U} D^{-1}$ oraz oblicz $B = W \tilde{L}$ za pomocą $\Call{MulPad}{\cdot, \cdot}$
+    \State \Return Złożona macierz odwrotna $B$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\noindent\textbf{Opis:}\\
+Algorytm dzieli macierz na dziewięć bloków ($3 \times 3$), co idealnie odpowiada strukturze mnożenia algorytmem Ladermana i pozwala przeprowadzić odwracanie w oparciu o faktoryzację $A = L D U$. Kluczowym elementem implementacji jest \textbf{zastosowanie dynamicznego paddingu zerami}: ponieważ w trakcie rekurencji podbloki macierzy często wychodzą prostokątne (np. $n_1 \ne n_3$), przed wywołaniem procedury Ladermana rozszerzamy mnożone macierze do najbliższego kwadratu $m \times m$, gdzie $m = \max(p, q, r)$, a po wykonaniu 23 mnożeń wycinamy rzeczywisty wynik. Dzięki temu zapobiegamy degradacji złożoności do naiwnego $O(n^3)$ i zachowujemy asymptotyczne tempo $O(n^{\log_3 23}) \approx O(n^{2.85})$.
+
+\vspace{0.8em}
+\section{Benchmarki}
+
+Pomiary czasu wykonania operacji mnożenia macierzy w zależności od wymiaru $N$ przeprowadzono dla zaimplementowanych algorytmów (Binet, Strassen, Laderman). Poniższa tabela przedstawia średnie czasy wykonania w milisekundach uzyskane w środowisku testowym:
+
+\begin{table}[H]
+\centering
+\caption{Średnie czasy wykonania algorytmów mnożenia macierzy ($N \times N$) w milisekundach}\label{tab:benchmarks}
+\begin{tabular}{rrrr}
+\toprule
+\textbf{Wymiar $N$} & \textbf{Binet [ms]} & \textbf{Strassen [ms]} & \textbf{Laderman [ms]} \\
+\midrule
+2  & 0.558 & 2.508 & 1.950 \\
+4  & 0.408 & 1.067 & 0.384 \\
+6  & 0.700 & 4.117 & 5.884 \\
+8  & 0.775 & 3.375 & 3.209 \\
+10 & 1.833 & 7.283 & 4.684 \\
+12 & 1.884 & 7.950 & 6.808 \\
+14 & 2.808 & 8.125 & 6.950 \\
+16 & 3.950 & 10.108 & 14.733 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\textbf{Wnioski z benchmarków:}
+\begin{enumerate}
+    \item \textbf{Narzut rekurencji i alokacji buforów:} Dla małych wymiarów ($N < 10$) algorytm Bineta osiąga najniższe czasy dzięki prostocie podziału i mniejszemu narzutowi na zarządzanie buforami pomocniczymi.
+    \item \textbf{Efektywność algorytmu Ladermana:} Przy wymiarach będących wielokrotnościami 3 lub po zastosowaniu paddingu, algorytm Ladermana (23 mnożenia na siatce $3 \times 3$) zyskuje przewagę nad Strassenem dla specyficznych konfiguracji bloków (np. $N=4, 8, 10, 14$).
+    \item \textbf{Wpływ paddingu:} Zastosowanie dopasowania zerami eliminuje narzut spadku do naiwnego $O(n^3)$, gwarantując stabilność złożoności w procedurach wyższego poziomu (odwracanie macierzy oraz dekompozycja LU).
+\end{enumerate}
+
+\end{document}

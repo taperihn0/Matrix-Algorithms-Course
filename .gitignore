@@ -14,3 +14,7 @@
 
 # Built Visual Studio Code Extensions
 *.vsix
+
+# Test matrixes
+*/lab1
+*/stats

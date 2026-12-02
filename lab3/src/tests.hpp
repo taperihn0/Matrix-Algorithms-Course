@@ -36,7 +36,8 @@ static void check_le(double value, double limit, const std::string &what,
 }
 
 #define CHECK(cond) check((cond), #cond, __LINE__)
-#define CHECK_LE(value, limit, what) check_le((value), (limit), (what), __LINE__)
+#define CHECK_LE(value, limit, what)                                           \
+  check_le((value), (limit), (what), __LINE__)
 
 using Matd = Matrix2x<double>;
 
@@ -119,8 +120,8 @@ static std::vector<SvdCase> load_svd_cases() {
 
       if (!in || raw < 0 || raw > 255) {
         ++g_failures;
-        std::cerr << "FAILED: invalid svd test data "
-                  << LAB3_SVD_TEST_DATA_FILE << '\n';
+        std::cerr << "FAILED: invalid svd test data " << LAB3_SVD_TEST_DATA_FILE
+                  << '\n';
         return {};
       }
 
@@ -145,8 +146,8 @@ static std::vector<SvdCase> load_svd_cases() {
 
     if (!in) {
       ++g_failures;
-      std::cerr << "FAILED: truncated svd test data "
-                << LAB3_SVD_TEST_DATA_FILE << '\n';
+      std::cerr << "FAILED: truncated svd test data " << LAB3_SVD_TEST_DATA_FILE
+                << '\n';
       return {};
     }
 
@@ -262,17 +263,19 @@ static void test_svd_cases() {
     CHECK(got.v_trans.cols() == test_case.cols);
 
     const double sigma_limit =
-        kSigmaTol * (1.0 + (test_case.sigma.empty() ? 0.0 : test_case.sigma[0]));
+        kSigmaTol *
+        (1.0 + (test_case.sigma.empty() ? 0.0 : test_case.sigma[0]));
     const double sigma_error = max_abs_diff(got.sigma, test_case.sigma);
 
     auto u = got.u;
     auto v_trans = got.v_trans;
     canonicalize_signs(u, v_trans);
 
-    const double u_error =
-        max_abs_diff(u, to_matrix(test_case.u, test_case.rows, got.sigma.size()));
-    const double v_error = max_abs_diff(
-        v_trans, to_matrix(test_case.v_trans, got.sigma.size(), test_case.cols));
+    const double u_error = max_abs_diff(
+        u, to_matrix(test_case.u, test_case.rows, got.sigma.size()));
+    const double v_error =
+        max_abs_diff(v_trans, to_matrix(test_case.v_trans, got.sigma.size(),
+                                        test_case.cols));
 
     // our own factors have to be orthonormal as well
     double orth_error = 0.0;
@@ -327,8 +330,7 @@ static void test_svd_cases() {
 }
 
 // compress tests.
-struct CompressStats
-{
+struct CompressStats {
   std::size_t leaves = 0;
   std::size_t covered = 0;
   double max_error = 0.0;
@@ -400,8 +402,7 @@ static void check_compress_node(const mutils::compress::QuadNode<double> &node,
     }
 
     stats.max_error =
-        std::max(stats.max_error,
-                 leaf_reconstruction_error(decomp, node.view));
+        std::max(stats.max_error, leaf_reconstruction_error(decomp, node.view));
     return;
   }
 
@@ -466,14 +467,13 @@ static void test_compress_leaves() {
                       stats);
 
   std::cout << "[TESTS] compress 8x8 leaves=" << stats.leaves
-            << " covered=" << stats.covered
-            << " leaf_err=" << stats.max_error << '\n';
+            << " covered=" << stats.covered << " leaf_err=" << stats.max_error
+            << '\n';
 
   CHECK(stats.leaves > 0);
   // splitting may not drop or duplicate entries.
   CHECK(stats.covered == m.rows() * m.cols());
-  CHECK_LE(stats.max_error,
-           delta * std::sqrt(static_cast<double>(rank_limit)),
+  CHECK_LE(stats.max_error, delta * std::sqrt(static_cast<double>(rank_limit)),
            "compress leaf reconstruction");
 }
 
@@ -530,12 +530,12 @@ static void write_solid_bmp(const std::filesystem::path &path,
   bytes[0] = 'B';
   bytes[1] = 'M';
   put_u32(2, static_cast<std::uint32_t>(bytes.size()));
-  put_u32(10, header_size);  // pixel data offset
-  put_u32(14, 40);           // info header size
+  put_u32(10, header_size); // pixel data offset
+  put_u32(14, 40);          // info header size
   put_u32(18, static_cast<std::uint32_t>(width));
   put_u32(22, static_cast<std::uint32_t>(height));
-  bytes[26] = 1;   // color planes
-  bytes[28] = 24;  // bits per pixel
+  bytes[26] = 1;  // color planes
+  bytes[28] = 24; // bits per pixel
   put_u32(34, static_cast<std::uint32_t>(pixel_bytes));
 
   for (std::size_t row = 0; row < height; ++row) {
@@ -711,17 +711,16 @@ static void test_compress_picture(const std::filesystem::path &path) {
   constexpr double delta = 1.0;
   constexpr std::size_t rank_limit = 8;
   // a leaf only keeps the singular values above delta, and at most
-  // rank_limit of them, so the dropped part is bounded by delta * sqrt(rank_limit).
-  // rounding to an integer adds half a unit.
-  constexpr double error_limit =
+  // rank_limit of them, so the dropped part is bounded by delta *
+  // sqrt(rank_limit). rounding to an integer adds half a unit.
+  const double error_limit =
       delta * std::sqrt(static_cast<double>(rank_limit)) + 0.5;
 
   try {
     const auto channels = pic::RGBChannels<double>::load(path);
 
     const auto compress_channel = [&](const auto &channel, const char *name) {
-      const auto tree =
-          mutils::compress::compress(channel, delta, rank_limit);
+      const auto tree = mutils::compress::compress(channel, delta, rank_limit);
 
       Matrix2x<double> reconstructed(channel.rows(), channel.cols());
       CompressStats stats;
@@ -760,8 +759,7 @@ static void test_compress_picture(const std::filesystem::path &path) {
       }
 
       std::cout << "[TESTS] compress picture " << path.filename().string()
-                << ' ' << name
-                << ' ' << channel.rows() << 'x' << channel.cols()
+                << ' ' << name << ' ' << channel.rows() << 'x' << channel.cols()
                 << " leaves=" << stats.leaves << " err=" << max_error
                 << " outside=" << outside << " range=[" << min_value << ", "
                 << max_value << "]\n";

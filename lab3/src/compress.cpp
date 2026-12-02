@@ -4,21 +4,17 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace mutils::compress
-{
+namespace mutils::compress {
 
 template <typename T>
-Vector<T> mgs(Vector<T> v, const std::vector<Vector<T>> &vs)
-{
-  std::ranges::for_each(vs, [&v](const auto& vprev) {
-    v -= vprev * v.dot(vprev);
-  });
+Vector<T> mgs(Vector<T> v, const std::vector<Vector<T>> &vs) {
+  std::ranges::for_each(vs,
+                        [&v](const auto &vprev) { v -= vprev * v.dot(vprev); });
   return v;
 }
 
 template <typename T>
-SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta)
-{
+SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta) {
   const auto cols = m.cols();
   const auto rows = m.rows();
 
@@ -105,18 +101,14 @@ SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta)
 }
 
 template <typename T>
-SvdDecompMatrices<T> svd(const Matrix2x<T> &m, std::size_t b, T delta)
-{
-  return svd(Matrix2xView<T>(m.data(), m.cols(), 0, 0, m.rows(), m.cols()),
-             b, delta);
+SvdDecompMatrices<T> svd(const Matrix2x<T> &m, std::size_t b, T delta) {
+  return svd(Matrix2xView<T>(m.data(), m.cols(), 0, 0, m.rows(), m.cols()), b,
+             delta);
 }
 
 template <typename T>
-void compress_impl(const Matrix2xView<T>& m,
-                   QuadNode<T>& node,
-                   T delta,
-                   std::size_t rank_limit)
-{
+void compress_impl(const Matrix2xView<T> &m, QuadNode<T> &node, T delta,
+                   std::size_t rank_limit) {
   node.is_leaf = false;
   node.view = m;
 
@@ -149,39 +141,97 @@ void compress_impl(const Matrix2xView<T>& m,
 }
 
 template <typename T>
-CompressTree<T> compress(const Matrix2x<T>& m,
-                         T delta,                 
-                         std::size_t rank_limit)
-{
+CompressTree<T> compress(const Matrix2x<T> &m, T delta,
+                         std::size_t rank_limit) {
   auto root = QuadNode<T>{};
 
-  compress_impl(m.submatrix_view(0, 0, m.rows(), m.cols()), 
-                root, 
-                delta, 
+  compress_impl(m.submatrix_view(0, 0, m.rows(), m.cols()), root, delta,
                 rank_limit);
 
-  return CompressTree<T>{
-    .compressed = m,
-    .root = std::move(root)
-  };
+  return CompressTree<T>{.compressed = m, .root = std::move(root)};
 }
 
-template SvdDecompMatrices<float> svd(const Matrix2xView<float> &,
-                                      std::size_t, float);
+template <typename T> Matrix2x<T> decompress(const CompressTree<T> &tree) {
+  return decompress_node(tree.root);
+}
+
+template <typename T>
+Matrix2x<T> reconstruct_svd(const SvdDecompMatrices<T> &svd) {
+  const auto rows = svd.u.rows();
+  const auto cols = svd.v_trans.cols();
+  const auto rank = svd.sigma.size();
+
+  Matrix2x<T> result(rows, cols);
+
+  for (std::size_t i = 0; i < rows; ++i) {
+    for (std::size_t j = 0; j < cols; ++j) {
+      T value{};
+
+      for (std::size_t k = 0; k < rank; ++k) {
+        value += svd.u(i, k) * svd.sigma[k] * svd.v_trans(k, j);
+      }
+
+      result(i, j) = value;
+    }
+  }
+
+  return result;
+}
+
+template <typename T> Matrix2x<T> decompress_node(const QuadNode<T> &node) {
+  if (node.is_leaf) {
+    if (!node.svd_decomp.has_value()) {
+      throw std::runtime_error("decompress: leaf has no SVD decomposition");
+    }
+
+    return reconstruct_svd(*node.svd_decomp);
+  }
+
+  if (node.children.size() != 4) {
+    throw std::runtime_error("decompress: invalid number of children");
+  }
+
+  const auto rows = node.view.rows();
+  const auto cols = node.view.cols();
+
+  const auto rtop = rows / 2;
+  const auto rbottom = rows - rtop;
+  const auto cleft = cols / 2;
+
+  Matrix2x<T> result(rows, cols);
+
+  for (std::size_t k = 0; k < 4; ++k) {
+    auto child = decompress_node(node.children[k]);
+
+    const auto row_offset = k >= 2 ? rtop : 0;
+    const auto col_offset = k % 2 == 1 ? cleft : 0;
+
+    for (std::size_t i = 0; i < child.rows(); ++i) {
+      for (std::size_t j = 0; j < child.cols(); ++j) {
+        result(row_offset + i, col_offset + j) = child(i, j);
+      }
+    }
+  }
+
+  return result;
+}
+
+template SvdDecompMatrices<float> svd(const Matrix2xView<float> &, std::size_t,
+                                      float);
 template SvdDecompMatrices<double> svd(const Matrix2xView<double> &,
                                        std::size_t, double);
 template SvdDecompMatrices<mfloat> svd(const Matrix2xView<mfloat> &,
                                        std::size_t, mfloat);
 template SvdDecompMatrices<mdouble> svd(const Matrix2xView<mdouble> &,
                                         std::size_t, mdouble);
-template SvdDecompMatrices<float> svd(const Matrix2x<float> &,
-                                     std::size_t, float);
-template SvdDecompMatrices<double> svd(const Matrix2x<double> &,
-                                       std::size_t, double);
-template SvdDecompMatrices<mfloat> svd(const Matrix2x<mfloat> &,
-                                       std::size_t, mfloat);
-template SvdDecompMatrices<mdouble> svd(const Matrix2x<mdouble> &,
-                                        std::size_t, mdouble);
+template SvdDecompMatrices<float> svd(const Matrix2x<float> &, std::size_t,
+                                      float);
+template SvdDecompMatrices<double> svd(const Matrix2x<double> &, std::size_t,
+                                       double);
+template SvdDecompMatrices<mfloat> svd(const Matrix2x<mfloat> &, std::size_t,
+                                       mfloat);
+template SvdDecompMatrices<mdouble> svd(const Matrix2x<mdouble> &, std::size_t,
+                                        mdouble);
 
 template CompressTree<float> compress(const Matrix2x<float> &, float,
                                       std::size_t);
@@ -191,5 +241,10 @@ template CompressTree<mfloat> compress(const Matrix2x<mfloat> &, mfloat,
                                        std::size_t);
 template CompressTree<mdouble> compress(const Matrix2x<mdouble> &, mdouble,
                                         std::size_t);
+
+template Matrix2x<float> decompress(const CompressTree<float> &);
+template Matrix2x<double> decompress(const CompressTree<double> &);
+template Matrix2x<mfloat> decompress(const CompressTree<mfloat> &);
+template Matrix2x<mdouble> decompress(const CompressTree<mdouble> &);
 
 } // namespace mutils::compress

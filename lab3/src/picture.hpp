@@ -4,12 +4,9 @@
 
 #include <filesystem>
 
-namespace pic
-{
+namespace pic {
 
-template <typename T>
-struct RGBChannels
-{
+template <typename T> struct RGBChannels {
   Matrix2x<T> red;
   Matrix2x<T> green;
   Matrix2x<T> blue;
@@ -17,5 +14,12 @@ struct RGBChannels
   // loads a picture from disk and splits it into the three color channels.
   static RGBChannels load(const std::filesystem::path &path);
 };
+
+template <typename T>
+void save_bmp(const std::filesystem::path &path, const RGBChannels<T> &image);
+
+template <typename T>
+void save_bmp_channel(const std::filesystem::path &path,
+                      const Matrix2x<T> &channel);
 
 } // namespace pic

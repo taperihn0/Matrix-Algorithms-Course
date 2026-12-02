@@ -1,33 +1,37 @@
 #include "picture.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <vector>
-#include <format>
 
-namespace pic
-{
-namespace
-{
+namespace pic {
+namespace {
 
 constexpr std::size_t FileHeaderSize = 14;
 constexpr std::size_t InfoHeaderSize = 40;
 
-struct Picture
-{
+// Internal representation of a loaded RGB picture.
+struct Picture {
   std::size_t width = 0;
   std::size_t height = 0;
   std::vector<std::byte> rgb; // width * height * 3 bytes
 };
 
-std::vector<std::byte> read_bytes(const std::filesystem::path &path)
-{
+// Read the entire file into memory.
+std::vector<std::byte> read_bytes(const std::filesystem::path &path) {
   std::ifstream file(path, std::ios::binary);
 
   if (!file) {
-    throw std::runtime_error(std::format("Cannot open file: {}", path.string()));
+    throw std::runtime_error(
+        std::format("Cannot open file: {}", path.string()));
   }
 
   const std::vector<char> raw{std::istreambuf_iterator<char>(file),
@@ -42,21 +46,52 @@ std::vector<std::byte> read_bytes(const std::filesystem::path &path)
   return bytes;
 }
 
-std::uint16_t le_u16(const std::byte *p)
-{
-  return static_cast<std::uint16_t>(p[0] | (p[1] << 8));
+// Read a 16-bit little-endian integer.
+std::uint16_t le_u16(const std::byte *p) {
+  return static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(p[0])) |
+         (static_cast<std::uint16_t>(std::to_integer<std::uint8_t>(p[1])) << 8);
 }
 
-std::uint32_t le_u32(const std::byte *p)
-{
-  return static_cast<std::uint32_t>(p[0]) |
-         (static_cast<std::uint32_t>(p[1]) << 8) |
-         (static_cast<std::uint32_t>(p[2]) << 16) |
-         (static_cast<std::uint32_t>(p[3]) << 24);
+// Read a 32-bit little-endian integer.
+std::uint32_t le_u32(const std::byte *p) {
+  return static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(p[0])) |
+         (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(p[1]))
+          << 8) |
+         (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(p[2]))
+          << 16) |
+         (static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(p[3]))
+          << 24);
 }
 
-Picture decode_bmp(const std::vector<std::byte> &bytes)
-{
+// Write a 16-bit little-endian integer.
+void write_u16(std::ostream &out, std::uint16_t value) {
+  out.put(static_cast<char>(value & 0xFF));
+  out.put(static_cast<char>((value >> 8) & 0xFF));
+}
+
+// Write a 32-bit little-endian integer.
+void write_u32(std::ostream &out, std::uint32_t value) {
+  out.put(static_cast<char>(value & 0xFF));
+  out.put(static_cast<char>((value >> 8) & 0xFF));
+  out.put(static_cast<char>((value >> 16) & 0xFF));
+  out.put(static_cast<char>((value >> 24) & 0xFF));
+}
+
+// Convert a matrix value into an 8-bit pixel value.
+template <typename T> std::uint8_t to_byte(T value) {
+  double pixel = static_cast<double>(value);
+
+  if (!std::isfinite(pixel)) {
+    return 0;
+  }
+
+  pixel = std::clamp(pixel, 0.0, 255.0);
+
+  return static_cast<std::uint8_t>(std::lround(pixel));
+}
+
+// Decode an uncompressed 24-bit or 32-bit BMP file.
+Picture decode_bmp(const std::vector<std::byte> &bytes) {
   if (bytes.size() < FileHeaderSize + InfoHeaderSize) {
     throw std::runtime_error("picture: truncated BMP header");
   }
@@ -72,47 +107,67 @@ Picture decode_bmp(const std::vector<std::byte> &bytes)
   if (header_size < InfoHeaderSize) {
     throw std::runtime_error("picture: unsupported BMP header");
   }
+
   if (raw_width <= 0 || raw_height == 0) {
     throw std::runtime_error("picture: invalid BMP size");
   }
+
   if (planes != 1 || (bpp != 24 && bpp != 32)) {
-    throw std::runtime_error("picture: only 24 and 32 bit BMP files are supported");
-  }
-  if (compression != 0) {
-    throw std::runtime_error("picture: compressed BMP files are not supported");
+    throw std::runtime_error(
+        "picture: only 24 and 32 bit BMP files are supported");
   }
 
-  const auto w = static_cast<std::size_t>(raw_width);
-  const auto h = static_cast<std::size_t>(
+  if (compression != 0) {
+    throw std::runtime_error(
+        "picture: compressed or bitfield BMP files are not supported");
+  }
+
+  const auto width = static_cast<std::size_t>(raw_width);
+
+  const auto height = static_cast<std::size_t>(
       raw_height < 0 ? -static_cast<std::int64_t>(raw_height) : raw_height);
+
   const bool top_down = raw_height < 0;
 
   const std::size_t bytes_pp = bpp / 8;
-  // every row is padded to a multiple of 4 bytes.
-  const std::size_t stride = ((w * bytes_pp + 3) / 4) * 4;
+
+  // Every BMP row is padded to a multiple of 4 bytes.
+  if (width > (std::numeric_limits<std::size_t>::max() - 3) / bytes_pp) {
+    throw std::runtime_error("picture: BMP row is too large");
+  }
+
+  const std::size_t row_bytes = width * bytes_pp;
+  const std::size_t stride = ((row_bytes + 3) / 4) * 4;
 
   if (data_offset > bytes.size() ||
       data_offset < FileHeaderSize + header_size) {
     throw std::runtime_error("picture: invalid BMP pixel data offset");
   }
-  if (h != 0 && stride > (bytes.size() - data_offset) / h) {
+
+  if (stride > (bytes.size() - data_offset) / height) {
     throw std::runtime_error("picture: truncated BMP pixel data");
   }
 
+  if (width > std::numeric_limits<std::size_t>::max() / 3 ||
+      height > std::numeric_limits<std::size_t>::max() / (width * 3)) {
+    throw std::runtime_error("picture: BMP image is too large");
+  }
+
   Picture px;
-  px.width = w;
-  px.height = h;
-  px.rgb.resize(w * h * 3);
+  px.width = width;
+  px.height = height;
+  px.rgb.resize(width * height * 3);
 
-  for (std::size_t row = 0; row < h; ++row) {
+  for (std::size_t row = 0; row < height; ++row) {
     const auto *src = &bytes[data_offset + row * stride];
-    const auto y = top_down ? row : h - 1 - row;
 
-    for (std::size_t x = 0; x < w; ++x) {
+    const auto y = top_down ? row : height - 1 - row;
+
+    for (std::size_t x = 0; x < width; ++x) {
       const auto *pixel = src + x * bytes_pp;
-      auto *dst = &px.rgb[(y * w + x) * 3];
+      auto *dst = &px.rgb[(y * width + x) * 3];
 
-      // bmp stores the channels in bgr(a) order.
+      // BMP stores channels in BGR(A) order.
       dst[0] = pixel[2];
       dst[1] = pixel[1];
       dst[2] = pixel[0];
@@ -122,8 +177,8 @@ Picture decode_bmp(const std::vector<std::byte> &bytes)
   return px;
 }
 
-Picture get_picture(const std::vector<std::byte> &bytes)
-{
+// Detect the image format and decode the picture.
+Picture get_picture(const std::vector<std::byte> &bytes) {
   if (bytes.size() >= 2 && bytes[0] == std::byte{'B'} &&
       bytes[1] == std::byte{'M'}) {
     return decode_bmp(bytes);
@@ -134,9 +189,9 @@ Picture get_picture(const std::vector<std::byte> &bytes)
 
 } // namespace
 
+// Load a BMP image and split it into three RGB matrices.
 template <typename T>
-RGBChannels<T> RGBChannels<T>::load(const std::filesystem::path &path)
-{
+RGBChannels<T> RGBChannels<T>::load(const std::filesystem::path &path) {
   const auto pixels = get_picture(read_bytes(path));
 
   RGBChannels<T> res{Matrix2x<T>(pixels.height, pixels.width),
@@ -148,7 +203,9 @@ RGBChannels<T> RGBChannels<T>::load(const std::filesystem::path &path)
       const auto pix = &pixels.rgb[(i * pixels.width + j) * 3];
 
       res.red(i, j) = static_cast<T>(std::to_integer<unsigned char>(pix[0]));
+
       res.green(i, j) = static_cast<T>(std::to_integer<unsigned char>(pix[1]));
+
       res.blue(i, j) = static_cast<T>(std::to_integer<unsigned char>(pix[2]));
     }
   }
@@ -156,11 +213,197 @@ RGBChannels<T> RGBChannels<T>::load(const std::filesystem::path &path)
   return res;
 }
 
+// Save three RGB matrices as an uncompressed 24-bit BMP.
+template <typename T>
+void save_bmp(const std::filesystem::path &path, const RGBChannels<T> &image) {
+  const auto width = image.red.cols();
+  const auto height = image.red.rows();
+
+  if (width == 0 || height == 0) {
+    throw std::runtime_error("picture: empty image");
+  }
+
+  if (image.green.rows() != height || image.green.cols() != width ||
+      image.blue.rows() != height || image.blue.cols() != width) {
+    throw std::runtime_error("picture: inconsistent RGB dimensions");
+  }
+
+  const auto max_dimension =
+      static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+
+  if (width > max_dimension || height > max_dimension) {
+    throw std::runtime_error("picture: BMP dimensions are too large");
+  }
+
+  // BMP rows must be padded to a multiple of 4 bytes.
+  if (width > std::numeric_limits<std::size_t>::max() / 3) {
+    throw std::runtime_error("picture: BMP row is too large");
+  }
+
+  const std::size_t row_size = width * 3;
+  const std::size_t padding = (4 - row_size % 4) % 4;
+  const std::size_t stride = row_size + padding;
+
+  constexpr std::uint32_t HeaderSize = FileHeaderSize + InfoHeaderSize;
+
+  const auto max_file_size = std::numeric_limits<std::uint32_t>::max();
+
+  if (height > (max_file_size - HeaderSize) / stride) {
+    throw std::runtime_error("picture: BMP file is too large");
+  }
+
+  const auto image_size = static_cast<std::uint32_t>(stride * height);
+  const auto file_size = HeaderSize + image_size;
+
+  std::ofstream file(path, std::ios::binary);
+
+  if (!file) {
+    throw std::runtime_error(
+        std::format("Cannot create file: {}", path.string()));
+  }
+
+  // BMP file header.
+  file.put('B');
+  file.put('M');
+  write_u32(file, file_size);
+  write_u16(file, 0);
+  write_u16(file, 0);
+  write_u32(file, HeaderSize);
+
+  // BITMAPINFOHEADER.
+  write_u32(file, 40);
+  write_u32(file, static_cast<std::uint32_t>(width));
+  write_u32(file, static_cast<std::uint32_t>(height));
+  write_u16(file, 1);
+  write_u16(file, 24);
+  write_u32(file, 0); // BI_RGB: no compression
+  write_u32(file, image_size);
+  write_u32(file, 2835); // Horizontal resolution
+  write_u32(file, 2835); // Vertical resolution
+  write_u32(file, 0);
+  write_u32(file, 0);
+
+  std::vector<std::uint8_t> row(stride, 0);
+
+  // Positive BMP height means bottom-up pixel storage.
+  for (std::size_t file_y = 0; file_y < height; ++file_y) {
+    const auto y = height - 1 - file_y;
+
+    for (std::size_t x = 0; x < width; ++x) {
+      const auto offset = x * 3;
+
+      // BMP stores pixels in BGR order.
+      row[offset] = to_byte(image.blue(y, x));
+      row[offset + 1] = to_byte(image.green(y, x));
+      row[offset + 2] = to_byte(image.red(y, x));
+    }
+
+    file.write(reinterpret_cast<const char *>(row.data()),
+               static_cast<std::streamsize>(row.size()));
+  }
+
+  if (!file) {
+    throw std::runtime_error("picture: failed to write BMP file");
+  }
+}
+
+template <typename T>
+void save_bmp_channel(const std::filesystem::path &path,
+                      const Matrix2x<T> &channel) {
+  std::ofstream file(path, std::ios::binary);
+  auto width = channel.cols();
+  auto height = channel.rows();
+
+  const std::size_t row_size = width * 3;
+  const std::size_t padding = (4 - row_size % 4) % 4;
+  const std::size_t stride = row_size + padding;
+
+  constexpr std::uint32_t HeaderSize = 54;
+
+  const auto image_size = stride * height;
+  const auto file_size = HeaderSize + image_size;
+
+  file.put('B');
+  file.put('M');
+
+  write_u32(file, file_size);
+  write_u16(file, 0);
+  write_u16(file, 0);
+  write_u32(file, HeaderSize);
+
+  write_u32(file, 40);     // Rozmiar nagłówka
+  write_u32(file, width);  // Szerokość
+  write_u32(file, height); // Wysokość
+
+  write_u16(file, 1);  // Liczba płaszczyzn
+  write_u16(file, 24); // 24 bity na piksel
+
+  write_u32(file, 0); // BI_RGB, brak kompresji
+  write_u32(file, image_size);
+
+  write_u32(file, 2835); // Rozdzielczość pozioma
+  write_u32(file, 2835); // Rozdzielczość pionowa
+
+  write_u32(file, 0); // Liczba kolorów
+  write_u32(file, 0); // Liczba ważnych kolorów
+
+  std::vector<std::uint8_t> row(stride, 0);
+
+  T min_val = channel(0, 0);
+  T max_val = channel(0, 0);
+
+  for (int i = 0; i < channel.rows(); ++i)
+    for (int j = 0; j < channel.cols(); ++j) {
+      if (channel(i, j) < min_val)
+        min_val = channel(i, j);
+      if (max_val < channel(i, j))
+        max_val = channel(i, j);
+    }
+
+  for (std::size_t file_y = 0; file_y < height; ++file_y) {
+
+    const auto y = height - 1 - file_y;
+
+    for (std::size_t x = 0; x < width; ++x) {
+
+      const auto offset = x * 3;
+
+      auto data = (channel(y, x) - min_val) * 255 / (max_val - min_val);
+
+      row[offset] = to_byte(data);
+      row[offset + 1] = to_byte(data);
+      row[offset + 2] = to_byte(data);
+    }
+
+    file.write(reinterpret_cast<const char *>(row.data()),
+               static_cast<std::streamsize>(row.size()));
+  }
+
+  if (!file) {
+    throw std::runtime_error("Failed to write BMP");
+  }
+}
+
+// Explicit template instantiations for loading.
 template RGBChannels<unsigned char>
 RGBChannels<unsigned char>::load(const std::filesystem::path &);
-template RGBChannels<float> RGBChannels<float>::load(const std::filesystem::path &);
-template RGBChannels<double> RGBChannels<double>::load(const std::filesystem::path &);
-template RGBChannels<mfloat> RGBChannels<mfloat>::load(const std::filesystem::path &);
-template RGBChannels<mdouble> RGBChannels<mdouble>::load(const std::filesystem::path &);
+
+template RGBChannels<float>
+RGBChannels<float>::load(const std::filesystem::path &);
+
+template RGBChannels<double>
+RGBChannels<double>::load(const std::filesystem::path &);
+
+template RGBChannels<mfloat>
+RGBChannels<mfloat>::load(const std::filesystem::path &);
+
+template RGBChannels<mdouble>
+RGBChannels<mdouble>::load(const std::filesystem::path &);
+
+// Explicit template instantiation for saving double RGB images.
+template void save_bmp<double>(const std::filesystem::path &,
+                               const RGBChannels<double> &);
+template void save_bmp_channel<double>(const std::filesystem::path &path,
+                                       const Matrix2x<double> &channel);
 
 } // namespace pic
