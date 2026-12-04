@@ -1,4 +1,5 @@
 #include "compress.hpp"
+#include "drawer.hpp"
 #include "picture.hpp"
 #include <algorithm>
 #include <cmath>
@@ -8,55 +9,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-struct Rect {
-  std::size_t row, col, height, width;
-};
-
-template <typename T>
-void collect_leaves(const mutils::compress::QuadNode<T> &node, std::size_t row,
-                    std::size_t col, std::size_t rows, std::size_t cols,
-                    std::vector<Rect> &out) {
-  if (node.is_leaf) {
-    out.push_back(Rect{row, col, rows, cols});
-    return;
-  }
-
-  if (node.children.size() != 4)
-    return;
-
-  const auto rtop = rows / 2;
-  const auto rbottom = rows - rtop;
-  const auto cleft = cols / 2;
-  const auto cright = cols - cleft;
-
-  collect_leaves(node.children[0], row, col, rtop, cleft, out);
-  collect_leaves(node.children[1], row, col + cleft, rtop, cright, out);
-  collect_leaves(node.children[2], row + rtop, col, rbottom, cleft, out);
-  collect_leaves(node.children[3], row + rtop, col + cleft, rbottom, cright,
-                 out);
-}
-
-void draw_leaves(pic::RGBChannels<double> &img, const std::vector<Rect> &leaves,
-                 double r, double g, double b) {
-  for (const auto &rect : leaves) {
-    const std::size_t row_end = rect.row + rect.height - 1;
-    const std::size_t col_end = rect.col + rect.width - 1;
-
-    for (std::size_t i = rect.row; i <= row_end; ++i) {
-      for (std::size_t j = rect.col; j <= col_end; ++j) {
-        const bool on_border =
-            i == rect.row || i == row_end || j == rect.col || j == col_end;
-
-        if (on_border) {
-          img.red(i, j) = r;
-          img.green(i, j) = g;
-          img.blue(i, j) = b;
-        }
-      }
-    }
-  }
-}
 
 int main() {
   std::filesystem::path path = "pictures/raw/obrazek2.bmp";
@@ -69,9 +21,9 @@ int main() {
 
   std::cout << "Image loaded successfully!\n";
 
-  std::vector<double> h_eigen_val = {1.0, 1.0, 1.0};
-  std::vector<double> s_eigen_val = {1.0, 1.0, 1.0};
-  std::vector<double> v_eigen_val = {1.0, 1.0, 1.0};
+  std::vector<double> h_eigen_val = {192523.4081, 539.9153, 1.3052};
+  std::vector<double> s_eigen_val = {342.1445, 0.1218, 0.0042};
+  std::vector<double> v_eigen_val = {508.0240, 0.0365, 0.0018};
 
   auto get_deltas = [](const std::vector<double> &eigenvalues) {
     double sigma1 = std::sqrt(eigenvalues.front());
@@ -103,7 +55,6 @@ int main() {
 
       std::cout << "\nProcessing " << prefix << std::endl;
 
-      // Kompresja każdego kanału HSV raz; drzewo użyte też do rysowania
       auto tree_h = mutils::compress::compress(hsv.hue, h_deltas[d], rank);
       auto tree_s =
           mutils::compress::compress(hsv.saturation, s_deltas[d], rank);
@@ -113,17 +64,14 @@ int main() {
       auto rec_s = mutils::compress::decompress(tree_s);
       auto rec_v = mutils::compress::decompress(tree_v);
 
-      // Kanały H, S, V jako obrazy w skali szarości
       pic::save_bmp_channel(output_dir / (prefix + "_H.bmp"), rec_h);
       pic::save_bmp_channel(output_dir / (prefix + "_S.bmp"), rec_s);
       pic::save_bmp_channel(output_dir / (prefix + "_V.bmp"), rec_v);
 
-      // Złożenie z powrotem w RGB i zapis
       auto rgb_rec =
           pic::RGBChannels<double>::hsv_to_rgb_image(rec_h, rec_s, rec_v);
       pic::save_bmp(output_dir / (prefix + "_RGB.bmp"), rgb_rec);
 
-      // MAE na RGB względem oryginału
       double mae_r = mutils::compress::mae_channel(rgb_orig.red, rgb_rec.red);
       double mae_g =
           mutils::compress::mae_channel(rgb_orig.green, rgb_rec.green);
@@ -136,8 +84,7 @@ int main() {
       mae_csv << rank << ';' << delta_names[d] << ';' << mae_r << ';' << mae_g
               << ';' << mae_b << ';' << mae_rgb << '\n';
 
-      // Podział drzewa na bloki, osobno dla każdego kanału
-      std::vector<Rect> leaves_h, leaves_s, leaves_v;
+      std::vector<drawer::Rect> leaves_h, leaves_s, leaves_v;
       collect_leaves(tree_h.root, 0, 0, rows, cols, leaves_h);
       collect_leaves(tree_s.root, 0, 0, rows, cols, leaves_s);
       collect_leaves(tree_v.root, 0, 0, rows, cols, leaves_v);

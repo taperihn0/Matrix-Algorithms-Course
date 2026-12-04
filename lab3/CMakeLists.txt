@@ -25,6 +25,7 @@ target_include_directories(lab1MatrixLib PUBLIC
 add_library(lab3MatrixLib STATIC
     src/compress.cpp
     src/picture.cpp
+    src/drawer.cpp
 )
 
 target_include_directories(lab3MatrixLib PUBLIC
