@@ -5,13 +5,11 @@ import matplotlib.pyplot as plt
 def calculate_eigenvalues(channel):
     A = channel.astype(np.float64)
 
-    # Tworzymy mniejszą macierz Grama
     if A.shape[0] <= A.shape[1]:
         gram = A @ A.T
     else:
         gram = A.T @ A
 
-    # Obliczamy wartości własne macierzy symetrycznej
     eigenvalues = np.linalg.eigvalsh(gram)
     eigenvalues = eigenvalues[::-1]
     ids = [i for i in range(0, len(eigenvalues))]
@@ -25,7 +23,6 @@ def calculate_eigenvalues(channel):
     plt.grid()
     plt.show()
 
-    # Sortujemy malejąco
     eigenvalues = np.sort(eigenvalues)[::-1]
 
     n = len(eigenvalues)
@@ -40,13 +37,10 @@ def calculate_eigenvalues(channel):
 def main():
     image_path = input("Podaj ścieżkę do obrazu BMP: ")
 
-    # Wczytanie obrazu i konwersja do RGB
     image = Image.open(image_path).convert("RGB")
 
-    # Konwersja do macierzy NumPy
     image_array = np.array(image)
 
-    # Rozdzielenie kanałów
     channels = {
         "R": image_array[:, :, 0],
         "G": image_array[:, :, 1],

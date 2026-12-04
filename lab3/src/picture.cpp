@@ -131,7 +131,6 @@ Picture decode_bmp(const std::vector<std::byte> &bytes) {
 
   const std::size_t bytes_pp = bpp / 8;
 
-  // Every BMP row is padded to a multiple of 4 bytes.
   if (width > (std::numeric_limits<std::size_t>::max() - 3) / bytes_pp) {
     throw std::runtime_error("picture: BMP row is too large");
   }
@@ -167,7 +166,6 @@ Picture decode_bmp(const std::vector<std::byte> &bytes) {
       const auto *pixel = src + x * bytes_pp;
       auto *dst = &px.rgb[(y * width + x) * 3];
 
-      // BMP stores channels in BGR(A) order.
       dst[0] = pixel[2];
       dst[1] = pixel[1];
       dst[2] = pixel[0];
@@ -177,7 +175,6 @@ Picture decode_bmp(const std::vector<std::byte> &bytes) {
   return px;
 }
 
-// Detect the image format and decode the picture.
 Picture get_picture(const std::vector<std::byte> &bytes) {
   if (bytes.size() >= 2 && bytes[0] == std::byte{'B'} &&
       bytes[1] == std::byte{'M'}) {
@@ -189,7 +186,6 @@ Picture get_picture(const std::vector<std::byte> &bytes) {
 
 } // namespace
 
-// Load a BMP image and split it into three RGB matrices.
 template <typename T>
 RGBChannels<T> RGBChannels<T>::load(const std::filesystem::path &path) {
   const auto pixels = get_picture(read_bytes(path));
@@ -213,7 +209,6 @@ RGBChannels<T> RGBChannels<T>::load(const std::filesystem::path &path) {
   return res;
 }
 
-// Save three RGB matrices as an uncompressed 24-bit BMP.
 template <typename T>
 void save_bmp(const std::filesystem::path &path, const RGBChannels<T> &image) {
   const auto width = image.red.cols();
@@ -235,7 +230,6 @@ void save_bmp(const std::filesystem::path &path, const RGBChannels<T> &image) {
     throw std::runtime_error("picture: BMP dimensions are too large");
   }
 
-  // BMP rows must be padded to a multiple of 4 bytes.
   if (width > std::numeric_limits<std::size_t>::max() / 3) {
     throw std::runtime_error("picture: BMP row is too large");
   }
@@ -262,7 +256,6 @@ void save_bmp(const std::filesystem::path &path, const RGBChannels<T> &image) {
         std::format("Cannot create file: {}", path.string()));
   }
 
-  // BMP file header.
   file.put('B');
   file.put('M');
   write_u32(file, file_size);
@@ -270,29 +263,26 @@ void save_bmp(const std::filesystem::path &path, const RGBChannels<T> &image) {
   write_u16(file, 0);
   write_u32(file, HeaderSize);
 
-  // BITMAPINFOHEADER.
   write_u32(file, 40);
   write_u32(file, static_cast<std::uint32_t>(width));
   write_u32(file, static_cast<std::uint32_t>(height));
   write_u16(file, 1);
   write_u16(file, 24);
-  write_u32(file, 0); // BI_RGB: no compression
+  write_u32(file, 0);
   write_u32(file, image_size);
-  write_u32(file, 2835); // Horizontal resolution
-  write_u32(file, 2835); // Vertical resolution
+  write_u32(file, 2835);
+  write_u32(file, 2835);
   write_u32(file, 0);
   write_u32(file, 0);
 
   std::vector<std::uint8_t> row(stride, 0);
 
-  // Positive BMP height means bottom-up pixel storage.
   for (std::size_t file_y = 0; file_y < height; ++file_y) {
     const auto y = height - 1 - file_y;
 
     for (std::size_t x = 0; x < width; ++x) {
       const auto offset = x * 3;
 
-      // BMP stores pixels in BGR order.
       row[offset] = to_byte(image.blue(y, x));
       row[offset + 1] = to_byte(image.green(y, x));
       row[offset + 2] = to_byte(image.red(y, x));
@@ -331,21 +321,21 @@ void save_bmp_channel(const std::filesystem::path &path,
   write_u16(file, 0);
   write_u32(file, HeaderSize);
 
-  write_u32(file, 40);     // Rozmiar nagłówka
-  write_u32(file, width);  // Szerokość
-  write_u32(file, height); // Wysokość
+  write_u32(file, 40);
+  write_u32(file, width);
+  write_u32(file, height);
 
-  write_u16(file, 1);  // Liczba płaszczyzn
-  write_u16(file, 24); // 24 bity na piksel
+  write_u16(file, 1);
+  write_u16(file, 24);
 
-  write_u32(file, 0); // BI_RGB, brak kompresji
+  write_u32(file, 0);
   write_u32(file, image_size);
 
-  write_u32(file, 2835); // Rozdzielczość pozioma
-  write_u32(file, 2835); // Rozdzielczość pionowa
+  write_u32(file, 2835);
+  write_u32(file, 2835);
 
-  write_u32(file, 0); // Liczba kolorów
-  write_u32(file, 0); // Liczba ważnych kolorów
+  write_u32(file, 0);
+  write_u32(file, 0);
 
   std::vector<std::uint8_t> row(stride, 0);
 

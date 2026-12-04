@@ -13,130 +13,24 @@ Vector<T> mgs(Vector<T> v, const std::vector<Vector<T>> &vs) {
   return v;
 }
 
-// template <typename T>
-// SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta) {
-//   const auto cols = m.cols();
-//   const auto rows = m.rows();
-
-//   auto res = SvdDecompMatrices<T>();
-
-//   if (rows == 0 || cols == 0 || b == 0) {
-//     return res;
-//   }
-
-//   else if (delta < 0) {
-//     throw std::runtime_error("Delta argument have to be non-negative");
-//   }
-
-//   auto r = Matrix2x<T>(m);
-
-//   std::vector<Vector<T>> vs;
-//   std::vector<Vector<T>> us;
-//   std::vector<T> sigmas;
-
-//   vs.reserve(b);
-//   us.reserve(b);
-//   sigmas.reserve(b);
-
-//   static constexpr auto Epsilon = 1e-8;
-//   static constexpr auto IterationLimit = 512;
-
-//   while (sigmas.size() < b) {
-//     auto v = mgs(Vector<T>::random(cols), vs);
-//     const auto r_trans = r.transpose();
-
-//     for (auto iter = 0uz; iter < IterationLimit; ++iter) {
-//       auto w = r * v;
-//       auto z = mgs(r_trans * w, vs);
-
-//       const auto z_norm = z.norm();
-
-//       if (z_norm <= Epsilon) {
-//         v = Vector<T>::zeros(cols);
-//         break;
-//       }
-
-//       const auto v_next = z / z_norm;
-//       const auto diff = (v_next - v).norm();
-
-//       v = v_next;
-
-//       if (diff <= Epsilon) {
-//         break;
-//       }
-//     }
-
-//     const auto w = r * v;
-//     const auto sigma = w.norm();
-
-//     if (sigma <= delta) {
-//       break;
-//     }
-
-//     us.push_back(w / sigma);
-//     vs.push_back(v);
-//     sigmas.push_back(sigma);
-
-//     r = r - us.back().outer(vs.back()) * sigma;
-//   }
-
-//   const auto rank = sigmas.size();
-
-//   res.b = rank;
-//   res.u = Matrix2x<T>(rows, rank);
-//   res.v_trans = Matrix2x<T>(rank, cols);
-//   res.sigma = std::move(sigmas);
-
-//   for (auto k = 0uz; k < rank; ++k) {
-//     for (auto i = 0uz; i < rows; ++i) {
-//       res.u(i, k) = us[k][i];
-//     }
-
-//     for (auto j = 0uz; j < cols; ++j) {
-//       res.v_trans(k, j) = vs[k][j];
-//     }
-//   }
-
-//   return res;
-// }
-
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <stdexcept>
-#include <utility>
-#include <vector>
-
 template <typename T>
 SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta) {
   const auto cols = m.cols();
   const auto rows = m.rows();
 
-  SvdDecompMatrices<T> res;
+  auto res = SvdDecompMatrices<T>();
 
   if (rows == 0 || cols == 0 || b == 0) {
+    res.u = Matrix2x<T>(rows, 0);
+    res.v_trans = Matrix2x<T>(0, cols);
     return res;
   }
 
-  if (delta < 0) {
-    throw std::runtime_error("Delta argument has to be non-negative");
+  else if (delta < 0) {
+    throw std::runtime_error("Delta argument have to be non-negative");
   }
-
-  b = std::min(b, std::min(rows, cols));
 
   auto r = Matrix2x<T>(m);
-
-  // Przechowujemy również transpozycję macierzy.
-  // Dzięki temu oba mnożenia macierz-wektor są bardziej cache-friendly.
-  auto r_trans = Matrix2x<T>(cols, rows);
-
-#pragma omp parallel for schedule(static) if (rows * cols >= 65536)
-  for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(rows); ++i) {
-
-    for (std::size_t j = 0; j < cols; ++j) {
-      r_trans(j, i) = r(i, j);
-    }
-  }
 
   std::vector<Vector<T>> vs;
   std::vector<Vector<T>> us;
@@ -146,34 +40,16 @@ SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta) {
   us.reserve(b);
   sigmas.reserve(b);
 
-  static constexpr T Epsilon = static_cast<T>(1e-8);
-  static constexpr std::size_t IterationLimit = 512;
-
-  // Równoległe mnożenie macierzy przez wektor.
-  auto mat_vec = [](const Matrix2x<T> &a, const Vector<T> &x) {
-    auto y = Vector<T>::zeros(a.rows());
-
-#pragma omp parallel for schedule(static) if (a.rows() * a.cols() >= 65536)
-    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(a.rows()); ++i) {
-
-      T sum = T{};
-
-      for (std::size_t j = 0; j < a.cols(); ++j) {
-        sum += a(i, j) * x[j];
-      }
-
-      y[i] = sum;
-    }
-
-    return y;
-  };
+  static constexpr auto Epsilon = 1e-8;
+  static constexpr auto IterationLimit = 512;
 
   while (sigmas.size() < b) {
     auto v = mgs(Vector<T>::random(cols), vs);
+    const auto r_trans = r.transpose();
 
-    for (std::size_t iter = 0; iter < IterationLimit; ++iter) {
-      auto w = mat_vec(r, v);
-      auto z = mgs(mat_vec(r_trans, w), vs);
+    for (auto iter = 0uz; iter < IterationLimit; ++iter) {
+      auto w = r * v;
+      auto z = mgs(r_trans * w, vs);
 
       const auto z_norm = z.norm();
 
@@ -182,67 +58,28 @@ SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta) {
         break;
       }
 
-      auto v_next = Vector<T>::zeros(cols);
-      T diff_sq = T{};
+      const auto v_next = z / z_norm;
+      const auto diff = (v_next - v).norm();
 
-#pragma omp parallel for schedule(static)                                      \
-    reduction(+ : diff_sq) if (cols >= 65536)
-      for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(cols); ++j) {
-
-        const T value = z[j] / z_norm;
-        v_next[j] = value;
-
-        const T diff = value - v[j];
-        diff_sq += diff * diff;
-      }
-
-      const T diff = std::sqrt(diff_sq);
-
-      v = std::move(v_next);
+      v = v_next;
 
       if (diff <= Epsilon) {
         break;
       }
     }
 
-    auto w = mat_vec(r, v);
-    const T sigma = w.norm();
+    const auto w = r * v;
+    const auto sigma = w.norm();
 
     if (sigma <= delta) {
       break;
     }
 
-    auto u = Vector<T>::zeros(rows);
-
-#pragma omp parallel for schedule(static) if (rows >= 65536)
-    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(rows); ++i) {
-      u[i] = w[i] / sigma;
-    }
-
-    us.push_back(std::move(u));
-    vs.push_back(std::move(v));
+    us.push_back(w / sigma);
+    vs.push_back(v);
     sigmas.push_back(sigma);
 
-    // Deflacja bez tworzenia outer product i dodatkowych macierzy.
-    const auto &u_last = us.back();
-    const auto &v_last = vs.back();
-
-#pragma omp parallel for schedule(static) if (rows * cols >= 65536)
-    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(rows); ++i) {
-
-      for (std::size_t j = 0; j < cols; ++j) {
-        r(i, j) -= sigma * u_last[i] * v_last[j];
-      }
-    }
-
-// Aktualizacja transpozycji.
-#pragma omp parallel for schedule(static) if (rows * cols >= 65536)
-    for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(cols); ++j) {
-
-      for (std::size_t i = 0; i < rows; ++i) {
-        r_trans(j, i) -= sigma * u_last[i] * v_last[j];
-      }
-    }
+    r = r - us.back().outer(vs.back()) * sigma;
   }
 
   const auto rank = sigmas.size();
@@ -252,12 +89,12 @@ SvdDecompMatrices<T> svd(const Matrix2xView<T> &m, std::size_t b, T delta) {
   res.v_trans = Matrix2x<T>(rank, cols);
   res.sigma = std::move(sigmas);
 
-  for (std::size_t k = 0; k < rank; ++k) {
-    for (std::size_t i = 0; i < rows; ++i) {
+  for (auto k = 0uz; k < rank; ++k) {
+    for (auto i = 0uz; i < rows; ++i) {
       res.u(i, k) = us[k][i];
     }
 
-    for (std::size_t j = 0; j < cols; ++j) {
+    for (auto j = 0uz; j < cols; ++j) {
       res.v_trans(k, j) = vs[k][j];
     }
   }
@@ -278,14 +115,14 @@ void compress_impl(const Matrix2xView<T> &m, QuadNode<T> &node, T delta,
   node.view = m;
 
   const auto factorize = svd(m, rank_limit, delta);
+  const auto rows = m.rows();
+  const auto cols = m.cols();
 
-  if (factorize.sigma.size() < rank_limit) {
+  if (rank_limit == 0 || rows <= 1 || cols <= 1 ||
+      factorize.sigma.size() < rank_limit) {
     node = QuadNode<T>::leaf(m, factorize);
     return;
   }
-
-  const auto rows = m.rows();
-  const auto cols = m.cols();
 
   const auto rtop = rows / 2;
   const auto rbottom = rows - rtop;

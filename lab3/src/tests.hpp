@@ -507,6 +507,37 @@ static void test_compress_low_rank_block() {
   }
 }
 
+static void test_compress_singleton_rank_one() {
+  const Matd m{{7.0}};
+  const auto tree = mutils::compress::compress(m, 0.5, 1);
+
+  CHECK(tree.root.is_leaf);
+  CHECK(tree.root.children.empty());
+
+  const auto reconstructed = mutils::compress::decompress(tree);
+  CHECK(reconstructed.rows() == 1);
+  CHECK(reconstructed.cols() == 1);
+  CHECK_LE(std::abs(reconstructed(0, 0) - 7.0), 1e-8,
+           "compress singleton reconstruction");
+}
+
+static void test_compress_zero_rank() {
+  const Matd m{{7.0, 3.0}, {2.0, 5.0}};
+  const auto tree = mutils::compress::compress(m, 0.0, 0);
+
+  CHECK(tree.root.is_leaf);
+
+  const auto reconstructed = mutils::compress::decompress(tree);
+  CHECK(reconstructed.rows() == m.rows());
+  CHECK(reconstructed.cols() == m.cols());
+
+  for (std::size_t i = 0; i < reconstructed.rows(); ++i) {
+    for (std::size_t j = 0; j < reconstructed.cols(); ++j) {
+      CHECK(reconstructed(i, j) == 0.0);
+    }
+  }
+}
+
 // writes a 24 bit bottom up bmp where every pixel has the given color.
 static void write_solid_bmp(const std::filesystem::path &path,
                             std::size_t width, std::size_t height,
@@ -789,6 +820,8 @@ inline int run_tests() {
   test_compress_leaves();
   test_compress_insignificant_block();
   test_compress_low_rank_block();
+  test_compress_singleton_rank_one();
+  test_compress_zero_rank();
   test_picture_solid_color();
   test_picture_asset_channels();
   test_compress_picture(LAB3_COMPRESS_PICTURE_FILE);

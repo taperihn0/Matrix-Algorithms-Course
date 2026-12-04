@@ -7,7 +7,6 @@
 
 namespace mutils::compress {
 
-// stores result of SVD decompossition.
 template <typename T> struct SvdDecompMatrices {
   Matrix2x<T> u;
   std::vector<T> sigma;
