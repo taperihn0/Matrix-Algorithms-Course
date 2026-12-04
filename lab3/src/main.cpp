@@ -95,13 +95,61 @@ pic::RGBChannels<double> hsv_to_rgb_image(const M &h, const M &s, const M &v) {
   return out;
 }
 
+struct Rect {
+  std::size_t row, col, height, width;
+};
+
+template <typename T>
+void collect_leaves(const mutils::compress::QuadNode<T> &node, std::size_t row,
+                    std::size_t col, std::size_t rows, std::size_t cols,
+                    std::vector<Rect> &out) {
+  if (node.is_leaf) {
+    out.push_back(Rect{row, col, rows, cols});
+    return;
+  }
+
+  if (node.children.size() != 4)
+    return;
+
+  const auto rtop = rows / 2;
+  const auto rbottom = rows - rtop;
+  const auto cleft = cols / 2;
+  const auto cright = cols - cleft;
+
+  collect_leaves(node.children[0], row, col, rtop, cleft, out);
+  collect_leaves(node.children[1], row, col + cleft, rtop, cright, out);
+  collect_leaves(node.children[2], row + rtop, col, rbottom, cleft, out);
+  collect_leaves(node.children[3], row + rtop, col + cleft, rbottom, cright,
+                 out);
+}
+
+void draw_leaves(pic::RGBChannels<double> &img, const std::vector<Rect> &leaves,
+                 double r, double g, double b) {
+  for (const auto &rect : leaves) {
+    const std::size_t row_end = rect.row + rect.height - 1;
+    const std::size_t col_end = rect.col + rect.width - 1;
+
+    for (std::size_t i = rect.row; i <= row_end; ++i) {
+      for (std::size_t j = rect.col; j <= col_end; ++j) {
+        const bool on_border =
+            i == rect.row || i == row_end || j == rect.col || j == col_end;
+
+        if (on_border) {
+          img.red(i, j) = r;
+          img.green(i, j) = g;
+          img.blue(i, j) = b;
+        }
+      }
+    }
+  }
+}
+
 int main() {
   std::filesystem::path path = "pictures/raw/obrazek2.bmp";
   std::filesystem::path output_dir = "pictures/results";
 
   std::filesystem::create_directories(output_dir);
 
-  // Oryginał w RGB (do MAE) i w HSV (do kompresji)
   auto rgb_orig = pic::RGBChannels<double>::load(path);
   auto hsv = pic::HSVChannels<double>::load(path);
 
@@ -127,16 +175,12 @@ int main() {
 
   std::vector<std::string> delta_names = {"sigma1", "sigma_half", "sigma2k"};
 
-  // Kompresja i dekompresja pojedynczego kanału HSV
-  auto compress_restore = [](const auto &channel, double delta,
-                             std::size_t rank) {
-    auto compressed = mutils::compress::compress(channel, delta, rank);
-    return mutils::compress::decompress(compressed);
-  };
-
   std::ofstream mae_csv(output_dir / "mae.csv");
   mae_csv << "rank;delta;MAE_R;MAE_G;MAE_B;MAE_RGB\n";
   mae_csv.precision(6);
+
+  const auto rows = hsv.hue.rows();
+  const auto cols = hsv.hue.cols();
 
   for (auto rank : ranks) {
     for (std::size_t d = 0; d < 3; ++d) {
@@ -145,11 +189,17 @@ int main() {
 
       std::cout << "\nProcessing " << prefix << std::endl;
 
-      auto rec_h = compress_restore(hsv.hue, h_deltas[d], rank);
-      auto rec_s = compress_restore(hsv.saturation, s_deltas[d], rank);
-      auto rec_v = compress_restore(hsv.value, v_deltas[d], rank);
+      // Kompresja każdego kanału HSV raz; drzewo użyte też do rysowania
+      auto tree_h = mutils::compress::compress(hsv.hue, h_deltas[d], rank);
+      auto tree_s =
+          mutils::compress::compress(hsv.saturation, s_deltas[d], rank);
+      auto tree_v = mutils::compress::compress(hsv.value, v_deltas[d], rank);
 
-      // Opcjonalnie: kanały H, S, V jako obrazy w skali szarości
+      auto rec_h = mutils::compress::decompress(tree_h);
+      auto rec_s = mutils::compress::decompress(tree_s);
+      auto rec_v = mutils::compress::decompress(tree_v);
+
+      // Kanały H, S, V jako obrazy w skali szarości
       pic::save_bmp_channel(output_dir / (prefix + "_H.bmp"), rec_h);
       pic::save_bmp_channel(output_dir / (prefix + "_S.bmp"), rec_s);
       pic::save_bmp_channel(output_dir / (prefix + "_V.bmp"), rec_v);
@@ -169,6 +219,27 @@ int main() {
 
       mae_csv << rank << ';' << delta_names[d] << ';' << mae_r << ';' << mae_g
               << ';' << mae_b << ';' << mae_rgb << '\n';
+
+      // Podział drzewa na bloki, osobno dla każdego kanału
+      std::vector<Rect> leaves_h, leaves_s, leaves_v;
+      collect_leaves(tree_h.root, 0, 0, rows, cols, leaves_h);
+      collect_leaves(tree_s.root, 0, 0, rows, cols, leaves_s);
+      collect_leaves(tree_v.root, 0, 0, rows, cols, leaves_v);
+
+      auto canvas_h = rgb_orig;
+      draw_leaves(canvas_h, leaves_h, 255.0, 0.0, 0.0);
+      pic::save_bmp(output_dir / (prefix + "_podzial_H.bmp"), canvas_h);
+
+      auto canvas_s = rgb_orig;
+      draw_leaves(canvas_s, leaves_s, 255.0, 0.0, 0.0);
+      pic::save_bmp(output_dir / (prefix + "_podzial_S.bmp"), canvas_s);
+
+      auto canvas_v = rgb_orig;
+      draw_leaves(canvas_v, leaves_v, 255.0, 0.0, 0.0);
+      pic::save_bmp(output_dir / (prefix + "_podzial_V.bmp"), canvas_v);
+
+      std::cout << "Liczba bloków H/S/V: " << leaves_h.size() << " / "
+                << leaves_s.size() << " / " << leaves_v.size() << std::endl;
 
       std::cout << "Saved: " << prefix << std::endl;
     }
