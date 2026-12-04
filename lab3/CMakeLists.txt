@@ -11,7 +11,6 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_compile_options(-O3 -mtune=native -march=native)
 endif()
 
-find_package(OpenMP REQUIRED)
 
 add_library(lab1MatrixLib STATIC
     ../lab1/src/matrix.cpp
@@ -35,7 +34,6 @@ target_include_directories(lab3MatrixLib PUBLIC
 target_link_libraries(lab3MatrixLib
     PUBLIC
         lab1MatrixLib
-        OpenMP::OpenMP_CXX
 )
 
 add_executable(MatrixCompressLab

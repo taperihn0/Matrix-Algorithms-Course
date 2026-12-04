@@ -15,6 +15,14 @@ template <typename T> struct RGBChannels {
   static RGBChannels load(const std::filesystem::path &path);
 };
 
+template <typename T> struct HSVChannels {
+  Matrix2x<T> hue;        // [0, 360)
+  Matrix2x<T> saturation; // [0, 1]
+  Matrix2x<T> value;      // [0, 1]
+
+  static HSVChannels load(const std::filesystem::path &path);
+};
+
 template <typename T>
 void save_bmp(const std::filesystem::path &path, const RGBChannels<T> &image);
 

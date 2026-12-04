@@ -184,6 +184,34 @@ Picture get_picture(const std::vector<std::byte> &bytes) {
   throw std::runtime_error("picture: unsupported picture format, expected BMP");
 }
 
+struct HSV {
+  double h;
+  double s;
+  double v;
+};
+
+// Konwersja RGB (0..1) na HSV: h w [0, 360), s i v w [0, 1].
+HSV rgb_to_hsv(double r, double g, double b) {
+  const double max = std::max({r, g, b});
+  const double min = std::min({r, g, b});
+  const double delta = max - min;
+
+  double h = 0.0;
+  if (delta > 0.0) {
+    if (max == r) {
+      h = 60.0 * std::fmod((g - b) / delta + 6.0, 6.0);
+    } else if (max == g) {
+      h = 60.0 * ((b - r) / delta + 2.0);
+    } else {
+      h = 60.0 * ((r - g) / delta + 4.0);
+    }
+  }
+
+  const double s = max > 0.0 ? delta / max : 0.0;
+
+  return HSV{h, s, max};
+}
+
 } // namespace
 
 template <typename T>
@@ -203,6 +231,33 @@ RGBChannels<T> RGBChannels<T>::load(const std::filesystem::path &path) {
       res.green(i, j) = static_cast<T>(std::to_integer<unsigned char>(pix[1]));
 
       res.blue(i, j) = static_cast<T>(std::to_integer<unsigned char>(pix[2]));
+    }
+  }
+
+  return res;
+}
+
+template <typename T>
+HSVChannels<T> HSVChannels<T>::load(const std::filesystem::path &path) {
+  const auto pixels = get_picture(read_bytes(path));
+
+  HSVChannels<T> res{Matrix2x<T>(pixels.height, pixels.width),
+                     Matrix2x<T>(pixels.height, pixels.width),
+                     Matrix2x<T>(pixels.height, pixels.width)};
+
+  for (auto i = 0uz; i < pixels.height; ++i) {
+    for (auto j = 0uz; j < pixels.width; ++j) {
+      const auto pix = &pixels.rgb[(i * pixels.width + j) * 3];
+
+      const double r = std::to_integer<unsigned char>(pix[0]) / 255.0;
+      const double g = std::to_integer<unsigned char>(pix[1]) / 255.0;
+      const double b = std::to_integer<unsigned char>(pix[2]) / 255.0;
+
+      const HSV hsv = rgb_to_hsv(r, g, b);
+
+      res.hue(i, j) = static_cast<T>(hsv.h);
+      res.saturation(i, j) = static_cast<T>(hsv.s);
+      res.value(i, j) = static_cast<T>(hsv.v);
     }
   }
 
@@ -396,4 +451,9 @@ template void save_bmp<double>(const std::filesystem::path &,
 template void save_bmp_channel<double>(const std::filesystem::path &path,
                                        const Matrix2x<double> &channel);
 
+template HSVChannels<double>
+HSVChannels<double>::load(const std::filesystem::path &);
+
+template HSVChannels<float>
+HSVChannels<float>::load(const std::filesystem::path &);
 } // namespace pic
