@@ -190,7 +190,10 @@ struct HSV {
   double v;
 };
 
-// Konwersja RGB (0..1) na HSV: h w [0, 360), s i v w [0, 1].
+struct RGB01 {
+  double r, g, b;
+};
+
 HSV rgb_to_hsv(double r, double g, double b) {
   const double max = std::max({r, g, b});
   const double min = std::min({r, g, b});
@@ -210,6 +213,49 @@ HSV rgb_to_hsv(double r, double g, double b) {
   const double s = max > 0.0 ? delta / max : 0.0;
 
   return HSV{h, s, max};
+}
+
+RGB01 hsv_to_rgb(double h, double s, double v) {
+  h = std::fmod(h, 360.0);
+  if (h < 0.0)
+    h += 360.0;
+
+  s = std::clamp(s, 0.0, 1.0);
+  v = std::clamp(v, 0.0, 1.0);
+
+  const double c = v * s;
+  const double hp = h / 60.0;
+  const double x = c * (1.0 - std::abs(std::fmod(hp, 2.0) - 1.0));
+  const double m = v - c;
+
+  double r1 = 0.0, g1 = 0.0, b1 = 0.0;
+  if (hp < 1.0) {
+    r1 = c;
+    g1 = x;
+    b1 = 0;
+  } else if (hp < 2.0) {
+    r1 = x;
+    g1 = c;
+    b1 = 0;
+  } else if (hp < 3.0) {
+    r1 = 0;
+    g1 = c;
+    b1 = x;
+  } else if (hp < 4.0) {
+    r1 = 0;
+    g1 = x;
+    b1 = c;
+  } else if (hp < 5.0) {
+    r1 = x;
+    g1 = 0;
+    b1 = c;
+  } else {
+    r1 = c;
+    g1 = 0;
+    b1 = x;
+  }
+
+  return RGB01{r1 + m, g1 + m, b1 + m};
 }
 
 } // namespace
@@ -262,6 +308,28 @@ HSVChannels<T> HSVChannels<T>::load(const std::filesystem::path &path) {
   }
 
   return res;
+}
+
+template <typename T>
+RGBChannels<T> RGBChannels<T>::hsv_to_rgb_image(Matrix2x<T> &h, Matrix2x<T> &s,
+                                                Matrix2x<T> &v) {
+  const auto rows = h.rows();
+  const auto cols = h.cols();
+
+  RGBChannels<T> out{Matrix2x<T>(rows, cols), Matrix2x<T>(rows, cols),
+                     Matrix2x<T>(rows, cols)};
+
+  for (std::size_t i = 0; i < rows; ++i) {
+    for (std::size_t j = 0; j < cols; ++j) {
+      const RGB01 c = hsv_to_rgb(h(i, j), s(i, j), v(i, j));
+
+      out.red(i, j) = c.r * 255.0;
+      out.green(i, j) = c.g * 255.0;
+      out.blue(i, j) = c.b * 255.0;
+    }
+  }
+
+  return out;
 }
 
 template <typename T>
@@ -456,4 +524,8 @@ HSVChannels<double>::load(const std::filesystem::path &);
 
 template HSVChannels<float>
 HSVChannels<float>::load(const std::filesystem::path &);
+
+template RGBChannels<double>
+RGBChannels<double>::hsv_to_rgb_image(Matrix2x<double> &, Matrix2x<double> &,
+                                      Matrix2x<double> &);
 } // namespace pic

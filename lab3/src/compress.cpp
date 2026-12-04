@@ -218,6 +218,25 @@ template <typename T> Matrix2x<T> decompress_node(const QuadNode<T> &node) {
   return result;
 }
 
+template <typename T> double mae_channel(const T &original, const T &restored) {
+  if (original.rows() != restored.rows() || original.cols() != restored.cols())
+    throw std::runtime_error("MAE: macierze mają różne rozmiary");
+
+  const std::size_t total = original.rows() * original.cols();
+  if (total == 0)
+    return 0.0;
+
+  double sum = 0.0;
+  for (std::size_t i = 0; i < original.rows(); ++i) {
+    for (std::size_t j = 0; j < original.cols(); ++j) {
+      sum += std::abs(static_cast<double>(original(i, j)) -
+                      static_cast<double>(restored(i, j)));
+    }
+  }
+
+  return sum / static_cast<double>(total);
+}
+
 template SvdDecompMatrices<float> svd(const Matrix2xView<float> &, std::size_t,
                                       float);
 template SvdDecompMatrices<double> svd(const Matrix2xView<double> &,
@@ -248,5 +267,8 @@ template Matrix2x<float> decompress(const CompressTree<float> &);
 template Matrix2x<double> decompress(const CompressTree<double> &);
 template Matrix2x<mfloat> decompress(const CompressTree<mfloat> &);
 template Matrix2x<mdouble> decompress(const CompressTree<mdouble> &);
+
+template double mae_channel<Matrix2x<double>>(const Matrix2x<double> &,
+                                              const Matrix2x<double> &);
 
 } // namespace mutils::compress

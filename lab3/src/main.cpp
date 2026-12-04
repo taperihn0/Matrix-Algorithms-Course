@@ -9,92 +9,6 @@
 #include <string>
 #include <vector>
 
-template <typename Channel>
-double mae_channel(const Channel &original, const Channel &restored) {
-  if (original.rows() != restored.rows() || original.cols() != restored.cols())
-    throw std::runtime_error("MAE: macierze mają różne rozmiary");
-
-  const std::size_t total = original.rows() * original.cols();
-  if (total == 0)
-    return 0.0;
-
-  double sum = 0.0;
-  for (std::size_t i = 0; i < original.rows(); ++i) {
-    for (std::size_t j = 0; j < original.cols(); ++j) {
-      sum += std::abs(static_cast<double>(original(i, j)) -
-                      static_cast<double>(restored(i, j)));
-    }
-  }
-
-  return sum / static_cast<double>(total);
-}
-
-struct RGB01 {
-  double r, g, b;
-};
-
-RGB01 hsv_to_rgb(double h, double s, double v) {
-  h = std::fmod(h, 360.0);
-  if (h < 0.0)
-    h += 360.0;
-
-  s = std::clamp(s, 0.0, 1.0);
-  v = std::clamp(v, 0.0, 1.0);
-
-  const double c = v * s;
-  const double hp = h / 60.0;
-  const double x = c * (1.0 - std::abs(std::fmod(hp, 2.0) - 1.0));
-  const double m = v - c;
-
-  double r1 = 0.0, g1 = 0.0, b1 = 0.0;
-  if (hp < 1.0) {
-    r1 = c;
-    g1 = x;
-    b1 = 0;
-  } else if (hp < 2.0) {
-    r1 = x;
-    g1 = c;
-    b1 = 0;
-  } else if (hp < 3.0) {
-    r1 = 0;
-    g1 = c;
-    b1 = x;
-  } else if (hp < 4.0) {
-    r1 = 0;
-    g1 = x;
-    b1 = c;
-  } else if (hp < 5.0) {
-    r1 = x;
-    g1 = 0;
-    b1 = c;
-  } else {
-    r1 = c;
-    g1 = 0;
-    b1 = x;
-  }
-
-  return RGB01{r1 + m, g1 + m, b1 + m};
-}
-
-template <typename M>
-pic::RGBChannels<double> hsv_to_rgb_image(const M &h, const M &s, const M &v) {
-  const auto rows = h.rows();
-  const auto cols = h.cols();
-
-  pic::RGBChannels<double> out{M(rows, cols), M(rows, cols), M(rows, cols)};
-
-  for (std::size_t i = 0; i < rows; ++i) {
-    for (std::size_t j = 0; j < cols; ++j) {
-      const RGB01 c = hsv_to_rgb(h(i, j), s(i, j), v(i, j));
-      out.red(i, j) = c.r * 255.0;
-      out.green(i, j) = c.g * 255.0;
-      out.blue(i, j) = c.b * 255.0;
-    }
-  }
-
-  return out;
-}
-
 struct Rect {
   std::size_t row, col, height, width;
 };
@@ -205,13 +119,15 @@ int main() {
       pic::save_bmp_channel(output_dir / (prefix + "_V.bmp"), rec_v);
 
       // Złożenie z powrotem w RGB i zapis
-      auto rgb_rec = hsv_to_rgb_image(rec_h, rec_s, rec_v);
+      auto rgb_rec =
+          pic::RGBChannels<double>::hsv_to_rgb_image(rec_h, rec_s, rec_v);
       pic::save_bmp(output_dir / (prefix + "_RGB.bmp"), rgb_rec);
 
       // MAE na RGB względem oryginału
-      double mae_r = mae_channel(rgb_orig.red, rgb_rec.red);
-      double mae_g = mae_channel(rgb_orig.green, rgb_rec.green);
-      double mae_b = mae_channel(rgb_orig.blue, rgb_rec.blue);
+      double mae_r = mutils::compress::mae_channel(rgb_orig.red, rgb_rec.red);
+      double mae_g =
+          mutils::compress::mae_channel(rgb_orig.green, rgb_rec.green);
+      double mae_b = mutils::compress::mae_channel(rgb_orig.blue, rgb_rec.blue);
       double mae_rgb = (mae_r + mae_g + mae_b) / 3.0;
 
       std::cout << "MAE R: " << mae_r << " | G: " << mae_g << " | B: " << mae_b

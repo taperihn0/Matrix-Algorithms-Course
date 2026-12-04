@@ -13,12 +13,14 @@ template <typename T> struct RGBChannels {
 
   // loads a picture from disk and splits it into the three color channels.
   static RGBChannels load(const std::filesystem::path &path);
+  static RGBChannels<T> hsv_to_rgb_image(Matrix2x<T> &h, Matrix2x<T> &s,
+                                         Matrix2x<T> &v);
 };
 
 template <typename T> struct HSVChannels {
-  Matrix2x<T> hue;        // [0, 360)
-  Matrix2x<T> saturation; // [0, 1]
-  Matrix2x<T> value;      // [0, 1]
+  Matrix2x<T> hue;
+  Matrix2x<T> saturation;
+  Matrix2x<T> value;
 
   static HSVChannels load(const std::filesystem::path &path);
 };

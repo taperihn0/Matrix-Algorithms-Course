@@ -48,4 +48,6 @@ CompressTree<T> compress(const Matrix2x<T> &m,
                          std::size_t rank_limit); // maximum rank
 
 template <typename T> Matrix2x<T> decompress(const CompressTree<T> &tree);
+
+template <typename T> double mae_channel(const T &original, const T &restored);
 }; // namespace mutils::compress
