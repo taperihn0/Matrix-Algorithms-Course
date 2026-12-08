@@ -10,105 +10,32 @@
 #include <string>
 #include <vector>
 
+#include "lab1/src/matrix.hpp"
+
 int main() {
-  std::filesystem::path path = "pictures/raw/obrazek2.bmp";
-  std::filesystem::path output_dir = "pictures/results";
-
-  std::filesystem::create_directories(output_dir);
-
-  auto rgb_orig = pic::RGBChannels<double>::load(path);
-  auto hsv = pic::HSVChannels<double>::load(path);
-
-  std::cout << "Image loaded successfully!\n";
-
-  std::vector<double> h_eigen_val = {192523.4081, 539.9153, 1.3052};
-  std::vector<double> s_eigen_val = {342.1445, 0.1218, 0.0042};
-  std::vector<double> v_eigen_val = {508.0240, 0.0365, 0.0018};
-
-  auto get_deltas = [](const std::vector<double> &eigenvalues) {
-    double sigma1 = std::sqrt(eigenvalues.front());
-    double sigma_half = std::sqrt(eigenvalues[1]);
-    double sigma2k = std::sqrt(eigenvalues.back());
-
-    return std::vector<double>{sigma1, sigma_half, sigma2k};
+  Matrix2x<double> a{
+      {4, 1, 0},
+      {0, 2, 0},
+      {0, 0, 1},
   };
 
-  auto h_deltas = get_deltas(h_eigen_val);
-  auto s_deltas = get_deltas(s_eigen_val);
-  auto v_deltas = get_deltas(v_eigen_val);
+  Matrix2x<double> b{
+      {1, 0, 0},
+      {0, 0, 2},
+      {0, 3, 1},
+  };
 
-  std::vector<std::size_t> ranks = {1, 4};
+  std::cerr << "1. Before SVD(a)\n";
+  auto a_svd = mutils::compress::compress(a, 1e-10, 3);
+  auto b_svd = mutils::compress::compress(b, 1e-10, 3);
 
-  std::vector<std::string> delta_names = {"sigma1", "sigma_half", "sigma2k"};
+  auto result = mutils::compress::add(a_svd.root, b_svd.root, 1e-10, 3);
 
-  std::ofstream mae_csv(output_dir / "mae.csv");
-  mae_csv << "rank;delta;MAE_R;MAE_G;MAE_B;MAE_RGB\n";
-  mae_csv.precision(6);
+  std::cerr << "add_leafs finished\n";
 
-  const auto rows = hsv.hue.rows();
-  const auto cols = hsv.hue.cols();
+  auto reconstructed = mutils::compress::decompress_node(result);
 
-  for (auto rank : ranks) {
-    for (std::size_t d = 0; d < 3; ++d) {
-
-      std::string prefix = "r" + std::to_string(rank) + "_" + delta_names[d];
-
-      std::cout << "\nProcessing " << prefix << std::endl;
-
-      auto tree_h = mutils::compress::compress(hsv.hue, h_deltas[d], rank);
-      auto tree_s =
-          mutils::compress::compress(hsv.saturation, s_deltas[d], rank);
-      auto tree_v = mutils::compress::compress(hsv.value, v_deltas[d], rank);
-
-      auto rec_h = mutils::compress::decompress(tree_h);
-      auto rec_s = mutils::compress::decompress(tree_s);
-      auto rec_v = mutils::compress::decompress(tree_v);
-
-      pic::save_bmp_channel(output_dir / (prefix + "_H.bmp"), rec_h);
-      pic::save_bmp_channel(output_dir / (prefix + "_S.bmp"), rec_s);
-      pic::save_bmp_channel(output_dir / (prefix + "_V.bmp"), rec_v);
-
-      auto rgb_rec =
-          pic::RGBChannels<double>::hsv_to_rgb_image(rec_h, rec_s, rec_v);
-      pic::save_bmp(output_dir / (prefix + "_RGB.bmp"), rgb_rec);
-
-      double mae_r = mutils::compress::mae_channel(rgb_orig.red, rgb_rec.red);
-      double mae_g =
-          mutils::compress::mae_channel(rgb_orig.green, rgb_rec.green);
-      double mae_b = mutils::compress::mae_channel(rgb_orig.blue, rgb_rec.blue);
-      double mae_rgb = (mae_r + mae_g + mae_b) / 3.0;
-
-      std::cout << "MAE R: " << mae_r << " | G: " << mae_g << " | B: " << mae_b
-                << " | RGB: " << mae_rgb << std::endl;
-
-      mae_csv << rank << ';' << delta_names[d] << ';' << mae_r << ';' << mae_g
-              << ';' << mae_b << ';' << mae_rgb << '\n';
-
-      std::vector<drawer::Rect> leaves_h, leaves_s, leaves_v;
-      collect_leaves(tree_h.root, 0, 0, rows, cols, leaves_h);
-      collect_leaves(tree_s.root, 0, 0, rows, cols, leaves_s);
-      collect_leaves(tree_v.root, 0, 0, rows, cols, leaves_v);
-
-      auto canvas_h = rgb_orig;
-      draw_leaves(canvas_h, leaves_h, 255.0, 0.0, 0.0);
-      pic::save_bmp(output_dir / (prefix + "_podzial_H.bmp"), canvas_h);
-
-      auto canvas_s = rgb_orig;
-      draw_leaves(canvas_s, leaves_s, 255.0, 0.0, 0.0);
-      pic::save_bmp(output_dir / (prefix + "_podzial_S.bmp"), canvas_s);
-
-      auto canvas_v = rgb_orig;
-      draw_leaves(canvas_v, leaves_v, 255.0, 0.0, 0.0);
-      pic::save_bmp(output_dir / (prefix + "_podzial_V.bmp"), canvas_v);
-
-      std::cout << "Liczba bloków H/S/V: " << leaves_h.size() << " / "
-                << leaves_s.size() << " / " << leaves_v.size() << std::endl;
-
-      std::cout << "Saved: " << prefix << std::endl;
-    }
-  }
-
-  std::cout << "\nAll images compressed successfully!" << std::endl;
+  std::cout << "Reconstructed A + B:\n" << reconstructed << std::endl;
 
   return 0;
 }

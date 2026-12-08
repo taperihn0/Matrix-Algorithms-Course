@@ -49,5 +49,16 @@ CompressTree<T> compress(const Matrix2x<T> &m,
 
 template <typename T> Matrix2x<T> decompress(const CompressTree<T> &tree);
 
+template <typename T> Matrix2x<T> decompress_node(const QuadNode<T> &node);
+
+template <typename T>
+QuadNode<T> add(const QuadNode<T> &a, const QuadNode<T> &b, T delta,
+                std::size_t rank_limit);
+
+template <typename T>
+SvdDecompMatrices<T> add_leafs(const SvdDecompMatrices<T> &a,
+                               const SvdDecompMatrices<T> &b, T delta,
+                               std::size_t rank_limit);
+
 template <typename T> double mae_channel(const T &original, const T &restored);
 }; // namespace mutils::compress

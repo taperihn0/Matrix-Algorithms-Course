@@ -237,6 +237,133 @@ template <typename T> double mae_channel(const T &original, const T &restored) {
   return sum / static_cast<double>(total);
 }
 
+template <typename T> bool is_zero(const QuadNode<T> &n) {
+  return n.is_leaf and (!n.svd_decomp.has_value() || n.svd_decomp->b == 0);
+}
+
+template <typename T>
+SvdDecompMatrices<T> add_leafs(const SvdDecompMatrices<T> &a,
+                               const SvdDecompMatrices<T> &b, T delta,
+                               std::size_t rank_limit) {
+  const size_t rows = a.u.rows();
+  const size_t cols = a.v_trans.cols();
+
+  const size_t rank_a = a.sigma.size();
+  const size_t rank_b = b.sigma.size();
+
+  const size_t total_rank = rank_a + rank_b;
+
+  Matrix2x<T> X(rows, total_rank);
+  Matrix2x<T> Yt(total_rank, cols);
+
+  for (size_t i = 0; i < rows; ++i) {
+    for (size_t j = 0; j < rank_a; ++j) {
+      X(i, j) = a.u(i, j) * a.sigma[j];
+    }
+  }
+
+  for (size_t i = 0; i < rows; ++i) {
+    for (size_t j = 0; j < rank_b; ++j) {
+      X(i, rank_a + j) = b.u(i, j) * b.sigma[j];
+    }
+  }
+
+  for (size_t i = 0; i < rank_a; ++i) {
+    for (size_t j = 0; j < cols; ++j) {
+      Yt(i, j) = a.v_trans(i, j);
+    }
+  }
+
+  for (size_t i = 0; i < rank_b; ++i) {
+    for (size_t j = 0; j < cols; ++j) {
+      Yt(rank_a + i, j) = b.v_trans(i, j);
+    }
+  }
+
+  auto m = matrix_mul(X, Yt);
+
+  return svd(m, rank_limit, delta);
+}
+
+#include <stdexcept>
+
+template <typename T> QuadNode<T> split_leaf(const QuadNode<T> &leaf) {
+  const auto &s = *leaf.svd_decomp;
+  const std::size_t rows = s.u.rows();
+  const std::size_t cols = s.v_trans.cols();
+  const std::size_t rank = s.sigma.size();
+
+  const std::size_t rtop = rows / 2;
+  const std::size_t cleft = cols / 2;
+
+  const std::size_t row_start[2] = {0, rtop};
+  const std::size_t row_len[2] = {rtop, rows - rtop};
+  const std::size_t col_start[2] = {0, cleft};
+  const std::size_t col_len[2] = {cleft, cols - cleft};
+
+  QuadNode<T> node;
+  node.is_leaf = false;
+  node.view = leaf.view;
+  node.children.reserve(4);
+
+  // Kolejność 2*i + j: A11, A12, A21, A22 (jak w compress_impl)
+  for (std::size_t i = 0; i < 2; ++i) {
+    for (std::size_t j = 0; j < 2; ++j) {
+      SvdDecompMatrices<T> child;
+      child.b = rank;
+      child.sigma = s.sigma;
+      child.u = Matrix2x<T>(row_len[i], rank);
+      child.v_trans = Matrix2x<T>(rank, col_len[j]);
+
+      // wiersze U z połowy i
+      for (std::size_t r = 0; r < row_len[i]; ++r)
+        for (std::size_t k = 0; k < rank; ++k)
+          child.u(r, k) = s.u(row_start[i] + r, k);
+
+      // kolumny V^T z połowy j
+      for (std::size_t k = 0; k < rank; ++k)
+        for (std::size_t c = 0; c < col_len[j]; ++c)
+          child.v_trans(k, c) = s.v_trans(k, col_start[j] + c);
+
+      node.children.push_back(
+          QuadNode<T>::leaf(leaf.view.submatrix_view(row_start[i], col_start[j],
+                                                     row_len[i], col_len[j]),
+                            child));
+    }
+  }
+  return node;
+}
+
+template <typename T>
+QuadNode<T> add(const QuadNode<T> &a, const QuadNode<T> &b, T delta,
+                std::size_t rank_limit) {
+  if (is_zero(a))
+    return b;
+  if (is_zero(b))
+    return a;
+
+  if (a.is_leaf && b.is_leaf) {
+    return QuadNode<T>::leaf(
+        a.view, add_leafs(*a.svd_decomp, *b.svd_decomp, delta, rank_limit));
+  }
+
+  // Jeden liść, drugi węzeł: rozbij liść i dodaj ponownie.
+  if (a.is_leaf)
+    return add(split_leaf(a), b, delta, rank_limit);
+  if (b.is_leaf)
+    return add(a, split_leaf(b), delta, rank_limit);
+
+  // Oba wewnętrzne: dodaj dzieci parami.
+  QuadNode<T> result;
+  result.is_leaf = false;
+  result.view = a.view;
+  result.children.reserve(4);
+  for (std::size_t i = 0; i < 4; ++i)
+    result.children.push_back(
+        add(a.children[i], b.children[i], delta, rank_limit));
+  return result;
+}
+
 template SvdDecompMatrices<float> svd(const Matrix2xView<float> &, std::size_t,
                                       float);
 template SvdDecompMatrices<double> svd(const Matrix2xView<double> &,
@@ -268,7 +395,17 @@ template Matrix2x<double> decompress(const CompressTree<double> &);
 template Matrix2x<mfloat> decompress(const CompressTree<mfloat> &);
 template Matrix2x<mdouble> decompress(const CompressTree<mdouble> &);
 
+template Matrix2x<double> decompress_node(const QuadNode<double> &);
+
 template double mae_channel<Matrix2x<double>>(const Matrix2x<double> &,
                                               const Matrix2x<double> &);
 
+template SvdDecompMatrices<double> add_leafs(const SvdDecompMatrices<double> &a,
+                                             const SvdDecompMatrices<double> &b,
+                                             double delta,
+                                             std::size_t rank_limit);
+
+template QuadNode<double> add<double>(const QuadNode<double> &,
+                                      const QuadNode<double> &, double,
+                                      std::size_t);
 } // namespace mutils::compress

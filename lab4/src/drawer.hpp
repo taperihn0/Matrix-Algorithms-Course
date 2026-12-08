@@ -1,8 +1,8 @@
 #pragma once
 
 #include "lab1/src/matrix.hpp"
-#include "lab3/src/compress.hpp"
-#include "lab3/src/picture.hpp"
+#include "lab4/src/compress.hpp"
+#include "lab4/src/picture.hpp"
 
 namespace drawer {
 
