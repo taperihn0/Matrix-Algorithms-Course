@@ -60,5 +60,9 @@ SvdDecompMatrices<T> add_leafs(const SvdDecompMatrices<T> &a,
                                const SvdDecompMatrices<T> &b, T delta,
                                std::size_t rank_limit);
 
+template <typename T>
+std::vector<T> mul_vector(const QuadNode<T> &a, std::vector<T> &b, T delta,
+                          std::size_t rank_limit);
+
 template <typename T> double mae_channel(const T &original, const T &restored);
 }; // namespace mutils::compress

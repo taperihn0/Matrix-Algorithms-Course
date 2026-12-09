@@ -347,13 +347,11 @@ QuadNode<T> add(const QuadNode<T> &a, const QuadNode<T> &b, T delta,
         a.view, add_leafs(*a.svd_decomp, *b.svd_decomp, delta, rank_limit));
   }
 
-  // Jeden liść, drugi węzeł: rozbij liść i dodaj ponownie.
   if (a.is_leaf)
     return add(split_leaf(a), b, delta, rank_limit);
   if (b.is_leaf)
     return add(a, split_leaf(b), delta, rank_limit);
 
-  // Oba wewnętrzne: dodaj dzieci parami.
   QuadNode<T> result;
   result.is_leaf = false;
   result.view = a.view;
@@ -361,6 +359,68 @@ QuadNode<T> add(const QuadNode<T> &a, const QuadNode<T> &b, T delta,
   for (std::size_t i = 0; i < 4; ++i)
     result.children.push_back(
         add(a.children[i], b.children[i], delta, rank_limit));
+  return result;
+}
+
+template <typename T>
+std::vector<T> mul_vector(const QuadNode<T> &a, std::vector<T> &b, T delta,
+                          std::size_t rank_limit) {
+  if (a.is_leaf) {
+    if (!a.svd_decomp.has_value()) {
+      throw std::runtime_error("Leaf without SVD decomposition");
+    }
+
+    const auto &svd = *a.svd_decomp;
+
+    const auto rank = svd.sigma.size();
+    const auto rows = svd.u.rows();
+    const auto cols = svd.v_trans.cols();
+
+    if (rank == 0) {
+      return std::vector<T>(rows, T{});
+    }
+
+    std::vector<T> temp(rank, T{});
+
+    for (size_t i = 0; i < rank; ++i) {
+      for (size_t j = 0; j < cols; ++j) {
+        temp[i] += svd.v_trans(i, j) * b[j];
+      }
+
+      temp[i] *= svd.sigma[i];
+    }
+
+    std::vector<T> result(rows, T{});
+
+    for (size_t i = 0; i < rows; ++i) {
+      for (size_t j = 0; j < rank; ++j) {
+        result[i] += svd.u(i, j) * temp[j];
+      }
+    }
+
+    return result;
+  }
+
+  const auto mid = b.begin() + b.size() / 2;
+  auto X1 = std::vector<T>(b.begin(), mid);
+  auto X2 = std::vector<T>(mid, b.end());
+
+  auto Y11 = mutils::compress::mul_vector(a.children[0], X1, delta, rank_limit);
+  auto Y12 = mutils::compress::mul_vector(a.children[1], X2, delta, rank_limit);
+  auto Y21 = mutils::compress::mul_vector(a.children[2], X1, delta, rank_limit);
+  auto Y22 = mutils::compress::mul_vector(a.children[3], X2, delta, rank_limit);
+
+  std::vector<T> result;
+  result.reserve(Y11.size() + Y21.size());
+
+  for (size_t i = 0; i < Y11.size(); ++i) {
+    result.push_back(Y11[i] + Y12[i]);
+  }
+
+  for (size_t i = 0; i < Y21.size(); ++i) {
+    result.push_back(Y21[i] + Y22[i]);
+  }
+
   return result;
 }
 
@@ -408,4 +468,8 @@ template SvdDecompMatrices<double> add_leafs(const SvdDecompMatrices<double> &a,
 template QuadNode<double> add<double>(const QuadNode<double> &,
                                       const QuadNode<double> &, double,
                                       std::size_t);
+
+template std::vector<double> mul_vector(const QuadNode<double> &,
+                                        std::vector<double> &, double delta,
+                                        std::size_t rank_limit);
 } // namespace mutils::compress

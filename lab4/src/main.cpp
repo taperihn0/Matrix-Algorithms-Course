@@ -25,6 +25,8 @@ int main() {
       {0, 3, 1},
   };
 
+  std::vector<double> v = {1, 2, 3};
+
   std::cerr << "1. Before SVD(a)\n";
   auto a_svd = mutils::compress::compress(a, 1e-10, 3);
   auto b_svd = mutils::compress::compress(b, 1e-10, 3);
@@ -36,6 +38,14 @@ int main() {
   auto reconstructed = mutils::compress::decompress_node(result);
 
   std::cout << "Reconstructed A + B:\n" << reconstructed << std::endl;
+
+  std::cout << "Multiple times vector!" << std::endl;
+
+  auto out = mutils::compress::mul_vector(a_svd.root, v, 1e-10, 3);
+
+  for (double n : out) {
+    std::cout << n << " ";
+  }
 
   return 0;
 }
