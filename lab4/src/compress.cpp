@@ -286,8 +286,6 @@ SvdDecompMatrices<T> add_leafs(const SvdDecompMatrices<T> &a,
   return svd(m, rank_limit, delta);
 }
 
-#include <stdexcept>
-
 template <typename T> QuadNode<T> split_leaf(const QuadNode<T> &leaf) {
   const auto &s = *leaf.svd_decomp;
   const std::size_t rows = s.u.rows();
@@ -307,7 +305,6 @@ template <typename T> QuadNode<T> split_leaf(const QuadNode<T> &leaf) {
   node.view = leaf.view;
   node.children.reserve(4);
 
-  // Kolejność 2*i + j: A11, A12, A21, A22 (jak w compress_impl)
   for (std::size_t i = 0; i < 2; ++i) {
     for (std::size_t j = 0; j < 2; ++j) {
       SvdDecompMatrices<T> child;
@@ -316,12 +313,10 @@ template <typename T> QuadNode<T> split_leaf(const QuadNode<T> &leaf) {
       child.u = Matrix2x<T>(row_len[i], rank);
       child.v_trans = Matrix2x<T>(rank, col_len[j]);
 
-      // wiersze U z połowy i
       for (std::size_t r = 0; r < row_len[i]; ++r)
         for (std::size_t k = 0; k < rank; ++k)
           child.u(r, k) = s.u(row_start[i] + r, k);
 
-      // kolumny V^T z połowy j
       for (std::size_t k = 0; k < rank; ++k)
         for (std::size_t c = 0; c < col_len[j]; ++c)
           child.v_trans(k, c) = s.v_trans(k, col_start[j] + c);
