@@ -64,5 +64,9 @@ template <typename T>
 std::vector<T> mul_vector(const QuadNode<T> &a, std::vector<T> &b, T delta,
                           std::size_t rank_limit);
 
+template <typename T>
+QuadNode<T> mul_matrix(const QuadNode<T> &a, const QuadNode<T> &b, T delta,
+                       std::size_t rank_limit);
+
 template <typename T> double mae_channel(const T &original, const T &restored);
 }; // namespace mutils::compress

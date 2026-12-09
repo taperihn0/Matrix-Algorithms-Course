@@ -44,8 +44,16 @@ int main() {
   auto out = mutils::compress::mul_vector(a_svd.root, v, 1e-10, 3);
 
   for (double n : out) {
-    std::cout << n << " ";
+    std::cout << n << " " << std::endl;
   }
+
+  std::cout << "Matrix times Matrix!" << std::endl;
+
+  auto m = mutils::compress::mul_matrix(a_svd.root, b_svd.root, 1e-10, 3);
+
+  auto m_reconstructed = mutils::compress::decompress_node(m);
+
+  std::cout << m_reconstructed << std::endl;
 
   return 0;
 }

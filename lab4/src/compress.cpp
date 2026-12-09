@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace mutils::compress {
 
@@ -424,6 +425,182 @@ std::vector<T> mul_vector(const QuadNode<T> &a, std::vector<T> &b, T delta,
   return result;
 }
 
+template <typename T>
+QuadNode<T> mul_matrix(const QuadNode<T> &a, const QuadNode<T> &b, T delta,
+                       std::size_t rank_limit) {
+  if (a.is_leaf and b.is_leaf) {
+    if (!a.svd_decomp.has_value() and !b.svd_decomp.has_value()) {
+      const auto rows = a.view.rows();
+      const auto cols = b.view.cols();
+
+      auto zero_matrix = std::make_shared<Matrix2x<T>>(rows, cols);
+
+      SvdDecompMatrices<T> zero_svd;
+      zero_svd.b = 0;
+      zero_svd.u = Matrix2x<T>(rows, 0);
+      zero_svd.v_trans = Matrix2x<T>(0, cols);
+      zero_svd.sigma = {};
+
+      auto view = zero_matrix->submatrix_view(0, 0, rows, cols);
+
+      return QuadNode<T>::leaf(view, zero_svd);
+    }
+    if (a.svd_decomp.has_value() && b.svd_decomp.has_value()) {
+
+      const auto &A = *a.svd_decomp;
+      const auto &B = *b.svd_decomp;
+
+      auto S = matrix_mul(A.v_trans, B.u);
+
+      Matrix2x<T> C(A.sigma.size(), B.sigma.size());
+
+      for (size_t i = 0; i < A.sigma.size(); ++i) {
+        for (size_t j = 0; j < B.sigma.size(); ++j) {
+          C(i, j) = A.sigma[i] * S(i, j) * B.sigma[j];
+        }
+      }
+
+      auto core_svd = svd(C, rank_limit, delta);
+
+      SvdDecompMatrices<T> result_svd;
+
+      result_svd.u = matrix_mul(A.u, core_svd.u);
+      result_svd.v_trans = matrix_mul(core_svd.v_trans, B.v_trans);
+      result_svd.sigma = core_svd.sigma;
+      result_svd.b = result_svd.sigma.size();
+
+      const auto rows = result_svd.u.rows();
+      const auto cols = result_svd.v_trans.cols();
+
+      Matrix2xView<T> result_view(static_cast<T *>(nullptr), cols, 0, 0, rows,
+                                  cols);
+
+      return QuadNode<T>::leaf(result_view, result_svd);
+    }
+  }
+
+  if (!a.is_leaf and !b.is_leaf) {
+    // TOP LEFT
+    auto A1B1 = mul_matrix(a.children[0], b.children[0], delta, rank_limit);
+    auto A2B3 = mul_matrix(a.children[1], b.children[2], delta, rank_limit);
+    auto top_left = add(A1B1, A2B3, delta, rank_limit);
+
+    // TOP RIGHT
+    auto A1B2 = mul_matrix(a.children[0], b.children[1], delta, rank_limit);
+    auto A2B4 = mul_matrix(a.children[1], b.children[3], delta, rank_limit);
+    auto top_right = add(A1B2, A2B4, delta, rank_limit);
+
+    // BOTTOM LEFT
+    auto A3B1 = mul_matrix(a.children[2], b.children[0], delta, rank_limit);
+    auto A4B3 = mul_matrix(a.children[3], b.children[2], delta, rank_limit);
+    auto bot_left = add(A3B1, A4B3, delta, rank_limit);
+
+    // BOTTOM RIGHT
+    auto A3B2 = mul_matrix(a.children[2], b.children[1], delta, rank_limit);
+    auto A4B4 = mul_matrix(a.children[3], b.children[3], delta, rank_limit);
+    auto bot_right = add(A3B2, A4B4, delta, rank_limit);
+
+    QuadNode<T> result;
+    result.is_leaf = false;
+    result.view = a.view;
+    result.children.reserve(4);
+    result.children.push_back(top_left);
+    result.children.push_back(top_right);
+    result.children.push_back(bot_left);
+    result.children.push_back(bot_right);
+
+    return result;
+  }
+
+  if (a.is_leaf and !b.is_leaf) {
+    auto a_split = split_leaf(a);
+
+    // TOP LEFT
+    auto A1B1 =
+        mul_matrix(a_split.children[0], b.children[0], delta, rank_limit);
+    auto A2B3 =
+        mul_matrix(a_split.children[1], b.children[2], delta, rank_limit);
+    auto top_left = add(A1B1, A2B3, delta, rank_limit);
+
+    // TOP RIGHT
+    auto A1B2 =
+        mul_matrix(a_split.children[0], b.children[1], delta, rank_limit);
+    auto A2B4 =
+        mul_matrix(a_split.children[1], b.children[3], delta, rank_limit);
+    auto top_right = add(A1B2, A2B4, delta, rank_limit);
+
+    // BOTTOM LEFT
+    auto A3B1 =
+        mul_matrix(a_split.children[2], b.children[0], delta, rank_limit);
+    auto A4B3 =
+        mul_matrix(a_split.children[3], b.children[2], delta, rank_limit);
+    auto bot_left = add(A3B1, A4B3, delta, rank_limit);
+
+    // BOTTOM RIGHT
+    auto A3B2 =
+        mul_matrix(a_split.children[2], b.children[1], delta, rank_limit);
+    auto A4B4 =
+        mul_matrix(a_split.children[3], b.children[3], delta, rank_limit);
+    auto bot_right = add(A3B2, A4B4, delta, rank_limit);
+
+    QuadNode<T> result;
+    result.is_leaf = false;
+    result.view = a.view;
+    result.children.reserve(4);
+
+    result.children.push_back(top_left);
+    result.children.push_back(top_right);
+    result.children.push_back(bot_left);
+    result.children.push_back(bot_right);
+
+    return result;
+  }
+
+  if (!a.is_leaf and b.is_leaf) {
+    auto b_split = split_leaf(b);
+
+    // TOP LEFT
+    auto A1B1 =
+        mul_matrix(a.children[0], b_split.children[0], delta, rank_limit);
+    auto A2B3 =
+        mul_matrix(a.children[1], b_split.children[2], delta, rank_limit);
+    auto top_left = add(A1B1, A2B3, delta, rank_limit);
+
+    // TOP RIGHT
+    auto A1B2 =
+        mul_matrix(a.children[0], b_split.children[1], delta, rank_limit);
+    auto A2B4 =
+        mul_matrix(a.children[1], b_split.children[3], delta, rank_limit);
+    auto top_right = add(A1B2, A2B4, delta, rank_limit);
+
+    // BOTTOM LEFT
+    auto A3B1 =
+        mul_matrix(a.children[2], b_split.children[0], delta, rank_limit);
+    auto A4B3 =
+        mul_matrix(a.children[3], b_split.children[2], delta, rank_limit);
+    auto bot_left = add(A3B1, A4B3, delta, rank_limit);
+
+    // BOTTOM RIGHT
+    auto A3B2 =
+        mul_matrix(a.children[2], b_split.children[1], delta, rank_limit);
+    auto A4B4 =
+        mul_matrix(a.children[3], b_split.children[3], delta, rank_limit);
+    auto bot_right = add(A3B2, A4B4, delta, rank_limit);
+
+    QuadNode<T> result;
+    result.is_leaf = false;
+    result.view = a.view;
+    result.children.reserve(4);
+
+    result.children.push_back(top_left);
+    result.children.push_back(top_right);
+    result.children.push_back(bot_left);
+    result.children.push_back(bot_right);
+
+    return result;
+  }
+}
+
 template SvdDecompMatrices<float> svd(const Matrix2xView<float> &, std::size_t,
                                       float);
 template SvdDecompMatrices<double> svd(const Matrix2xView<double> &,
@@ -472,4 +649,8 @@ template QuadNode<double> add<double>(const QuadNode<double> &,
 template std::vector<double> mul_vector(const QuadNode<double> &,
                                         std::vector<double> &, double delta,
                                         std::size_t rank_limit);
+
+template QuadNode<double> mul_matrix(const QuadNode<double> &,
+                                     const QuadNode<double> &, double delta,
+                                     std::size_t rank_limit);
 } // namespace mutils::compress
