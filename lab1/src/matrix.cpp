@@ -57,6 +57,12 @@ Matrix2x<T> matrix_mul(const Matrix2x<T> &a, const Matrix2x<T> &b,
   }
 }
 
+template Matrix2x<float> matrix_mul<float>(const Matrix2x<float> &,
+                                           const Matrix2x<float> &,
+                                           enumMatMult alg);
+template Matrix2x<double> matrix_mul<double>(const Matrix2x<double> &,
+                                             const Matrix2x<double> &,
+                                             enumMatMult alg);
 template Matrix2x<mfloat> matrix_mul<mfloat>(const Matrix2x<mfloat> &,
                                              const Matrix2x<mfloat> &,
                                              enumMatMult alg);

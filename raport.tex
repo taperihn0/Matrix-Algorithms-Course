@@ -1,0 +1,998 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[polish]{babel}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{float}
+
+% Węższa czcionka o stałej szerokości
+\usepackage{inconsolata}
+
+% ----- Kolory kodu (ciepły motyw z poprzedniego raportu) -----
+\definecolor{warmbg}{RGB}{255, 249, 240}
+\definecolor{warmkeyword}{RGB}{178, 34, 34}
+\definecolor{warmtype}{RGB}{210, 105, 30}
+\definecolor{warmstring}{RGB}{139, 69, 19}
+\definecolor{warmcomment}{RGB}{139, 125, 107}
+\definecolor{warmdirective}{RGB}{165, 42, 42}
+\definecolor{warmframe}{RGB}{222, 204, 185}
+
+\lstdefinestyle{cpp}{
+  language=C++,
+  basicstyle=\ttfamily\scriptsize,
+  columns=flexible,
+  keepspaces=true,
+  backgroundcolor=\color{warmbg},
+  keywordstyle=\color{warmkeyword}\bfseries,
+  classoffset=1,
+  morekeywords={WrappedFloat, Matrix2x, Matrix2xView, Vector, QuadNode, SvdDecompMatrices, CompressTree, std, string, size_t, istream, ostream, ifstream, ofstream, chrono, duration, milli, time_point, steady_clock, array},
+  keywordstyle=\color{warmtype}\bfseries,
+  classoffset=0,
+  commentstyle=\color{warmcomment}\itshape,
+  stringstyle=\color{warmstring},
+  directivestyle=\color{warmdirective},
+  numbers=left,
+  numberstyle=\tiny\color{black!50},
+  stepnumber=1,
+  numbersep=10pt,
+  tabsize=4,
+  breaklines=true,
+  breakatwhitespace=true,
+  showstringspaces=false,
+  upquote=true,
+  frame=lines,
+  rulecolor=\color{warmframe}
+}
+\lstset{style=cpp}
+
+\lstdefinestyle{redcpp}{
+  language=C++,
+  basicstyle=\ttfamily\scriptsize\color{red},
+  columns=flexible,
+  keepspaces=true,
+  backgroundcolor=\color{warmbg},
+  keywordstyle=\color{red}\bfseries,
+  commentstyle=\color{red}\itshape,
+  stringstyle=\color{red},
+  directivestyle=\color{red},
+  numbers=left,
+  numberstyle=\tiny\color{red!60},
+  stepnumber=1,
+  numbersep=10pt,
+  tabsize=4,
+  breaklines=true,
+  breakatwhitespace=true,
+  showstringspaces=false,
+  upquote=true,
+  frame=lines,
+  rulecolor=\color{red!40}
+}
+
+\geometry{margin=2.2cm}
+
+% ----- Makra pomocnicze -----
+% Znacznik miejsc do uzupełnienia (łatwo wyszukać: "TODO")
+\newcommand{\TODO}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+% Miejsce na zdjęcie / wykres (do zastąpienia przez \includegraphics)
+\newcommand{\placeholder}[3]{%
+  \setlength{\fboxsep}{0pt}%
+  \fbox{\begin{minipage}[c][#2][c]{#1}%
+    \centering\small\textit{Miejsce na zdjęcie}\\[2pt]\texttt{#3}%
+  \end{minipage}}%
+}
+
+% Rozmiar macierzy w eksperymencie: N = 2^{3k}, k = 2,3,4
+% (jeśli polecenie oznacza coś innego, wystarczy zmienić tu)
+\newcommand{\Nsize}[1]{2^{3#1}}
+
+\begin{document}
+
+% ----- Strona tytułowa -----
+\begin{titlepage}
+  \centering
+  \vspace*{2cm}
+  {\huge\bfseries Algorytmy Macierzowe -- zadanie 4 \par}
+  \vspace{0.5cm}
+  {\Large Operacje na macierzach skompresowanych \par}
+  \vspace{1.5cm}
+  {\Large Szymon Bełz, Kajetan Serweciński \par}
+  \vfill
+  {\large\today \par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{\textcolor{red}{Macierz testowa: trójwymiarowa siatka sześcienna}}
+% =====================================================================
+{\color{red}
+W realizacji wybrano język C++ (standard C++23) oraz macierze \texttt{Matrix2x} z poprzednich zadań. Macierz testowa ma rozmiar
+\[
+    N = 2^{3k} = 2^k \cdot 2^k \cdot 2^k, \qquad k \in \{2,3,4\},
+\]
+czyli $N=64,512,4096$. Siatka ma po $L=2^k$ wierzchołków wzdłuż każdej z trzech osi. Wiersz $i$ macierzy odpowiada wierzchołkowi $i$, a indeks wierzchołka $(x,y,z)$ jest równy
+\[
+    \operatorname{idx}(x,y,z) = zL^2 + yL + x, \qquad x,y,z \in \{0,\ldots,L-1\}.
+\]
+Niezerowe wpisy występują tylko w kolumnach odpowiadających sąsiadom wierzchołka w siatce, czyli wierzchołkom odległym o $1$ wzdłuż dokładnie jednej osi: $(x\pm1,y,z)$, $(x,y\pm1,z)$ lub $(x,y,z\pm1)$. Każdej krawędzi siatki przypisujemy losową wartość z przedziału $[0{,}5,1{,}5]$ (generator \texttt{std::mt19937\_64}, ziarno $4000+k$) i wpisujemy ją symetrycznie w obu kierunkach. Pozostałe wpisy są zerowe. Wiersz opisuje więc połączenia wierzchołka z sąsiadami, a macierz odtwarza topologię trójwymiarowej siatki zbudowanej z elementów sześciennych.
+\par}
+
+\begin{lstlisting}[style=redcpp, caption={Generowanie macierzy o strukturze siatki 3D}, label={lst:lattice_impl}]
+template <typename T = double>
+Matrix2x<T> make_lattice_matrix(std::size_t k, std::uint64_t seed = 0) {
+  const std::size_t side = std::size_t{1} << k;
+  const std::size_t n = side * side * side;
+  Matrix2x<T> a(n, n);
+  std::mt19937_64 gen(seed == 0 ? 4000 + k : seed);
+  std::uniform_real_distribution<double> dist(0.5, 1.5);
+  const auto index = [side](std::size_t x, std::size_t y, std::size_t z) {
+    return z * side * side + y * side + x;
+  };
+  for (std::size_t z = 0; z < side; ++z)
+    for (std::size_t y = 0; y < side; ++y)
+      for (std::size_t x = 0; x < side; ++x) {
+        const std::size_t i = index(x, y, z);
+        const auto add_edge = [&](std::size_t j) {
+          const T value = static_cast<T>(dist(gen));
+          a(i, j) = value;
+          a(j, i) = value;
+        };
+        if (x + 1 < side) add_edge(index(x + 1, y, z));
+        if (y + 1 < side) add_edge(index(x, y + 1, z));
+        if (z + 1 < side) add_edge(index(x, y, z + 1));
+      }
+  return a;
+}
+\end{lstlisting}
+
+\subsection{\textcolor{red}{Rekurencyjna kompresja z Zadania 3}}
+{\color{red}
+Do kompresji używamy funkcji \texttt{compress} z Zadania 3 (plik \texttt{lab4/src/compress.cpp}). Dla bloku macierzy wyznaczana jest aproksymacja SVD o rzędzie co najwyżej \texttt{rank\_limit} z progiem $\Delta$. Jeżeli rząd wyniku jest mniejszy od \texttt{rank\_limit} albo blok ma wymiar co najwyżej $1\times1$, blok staje się liściem drzewa. W przeciwnym razie blok jest dzielony na cztery ćwiartki i procedura jest wywoływana rekurencyjnie dla każdej z nich. W eksperymencie używamy $\Delta=4{,}0$ oraz $b=2$.
+\par}
+
+\begin{algorithm}[H]
+\caption{\textcolor{red}{Rekurencyjna kompresja bloku macierzy (Zadanie 3)}}\label{alg:compress}
+\begin{algorithmic}[1]
+\State \textcolor{red}{\textbf{function} Compress($block, \Delta, b$)}
+\State \textcolor{red}{$(U,\sigma,V^T) \gets \Call{SVD}{block,b,\Delta}$}
+\State \textcolor{red}{$m \gets \text{rows}(block),\; n \gets \text{cols}(block)$}
+\State \textcolor{red}{\textbf{if} $b=0$ \textbf{or} $m \le 1$ \textbf{or} $n \le 1$ \textbf{or} $\text{size}(\sigma) < b$ \textbf{then}}
+\State \textcolor{red}{\quad \textbf{return} $\text{Leaf}(block,U,\sigma,V^T)$}
+\State \textcolor{red}{\textbf{end if}}
+\State \textcolor{red}{podziel $block$ na ćwiartki $block_{11},block_{12},block_{21},block_{22}$}
+\State \textcolor{red}{\textbf{return} $\text{InternalNode}(\Call{Compress}{block_{11}},\ldots,\Call{Compress}{block_{22}})$}
+\State \textcolor{red}{\textbf{end function}}
+\end{algorithmic}
+\end{algorithm}
+
+\begin{lstlisting}[style=redcpp, caption={Najważniejszy fragment rekurencyjnej kompresji z Zadania 3}, label={lst:compress_impl}]
+template <typename T>
+void compress_impl(const Matrix2xView<T> &m, QuadNode<T> &node, T delta,
+                   std::size_t rank_limit) {
+  node.is_leaf = false;
+  node.view = m;
+  const auto factorize = svd(m, rank_limit, delta);
+  const auto rows = m.rows();
+  const auto cols = m.cols();
+  if (rank_limit == 0 || rows <= 1 || cols <= 1 ||
+      factorize.sigma.size() < rank_limit) {
+    node = QuadNode<T>::leaf(m, factorize);
+    return;
+  }
+  const auto rtop = rows / 2;
+  const auto rbottom = rows - rtop;
+  const auto cleft = cols / 2;
+  const auto cright = cols - cleft;
+  auto m11 = m.submatrix_view(0, 0, rtop, cleft);
+  auto m12 = m.submatrix_view(0, cleft, rtop, cright);
+  auto m21 = m.submatrix_view(rtop, 0, rbottom, cleft);
+  auto m22 = m.submatrix_view(rtop, cleft, rbottom, cright);
+  node.children.resize(4);
+  compress_impl(m11, node.children[0], delta, rank_limit);
+  compress_impl(m12, node.children[1], delta, rank_limit);
+  compress_impl(m21, node.children[2], delta, rank_limit);
+  compress_impl(m22, node.children[3], delta, rank_limit);
+}
+\end{lstlisting}
+
+\subsection{\textcolor{red}{Rysowanie rysowaczem z Zadania 3}}
+{\color{red}
+Do rysowania struktury macierzy skompresowanej używamy funkcji \texttt{collect\_leaves} i \texttt{draw\_leaves} z pliku \texttt{lab4/src/drawer.cpp} (Zadanie 3). Funkcja \texttt{collect\_leaves} przechodzi drzewo czwórkowe i zapisuje prostokąty wszystkich liści. Funkcja \texttt{draw\_leaves} rysuje brzegi tych prostokątów na obrazie RGB. Tworzymy biały obraz $N\times N$, rysujemy czarne brzegi liści i zapisujemy wynik do pliku BMP funkcją \texttt{pic::save\_bmp}. Wynik działania rysowacza z Zadania 3 dla trzech rozmiarów macierzy pokazano na rysunku~\ref{fig:lattice}.
+\par}
+
+\begin{lstlisting}[style=redcpp, caption={Rysowanie podziału macierzy rysowaczem z Zadania 3}, label={lst:drawer_impl}]
+void save_partition_bmp(const QuadNode<double> &root, std::size_t n,
+                        const std::filesystem::path &path) {
+  pic::RGBChannels<double> canvas{Matrix2x<double>(n, n),
+                                 Matrix2x<double>(n, n),
+                                 Matrix2x<double>(n, n)};
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j < n; ++j) {
+      canvas.red(i, j) = 255.0;
+      canvas.green(i, j) = 255.0;
+      canvas.blue(i, j) = 255.0;
+    }
+  std::vector<drawer::Rect> leaves;
+  drawer::collect_leaves(root, 0, 0, n, n, leaves);
+  drawer::draw_leaves(canvas, leaves, 0.0, 0.0, 0.0);
+  pic::save_bmp(path, canvas);
+}
+\end{lstlisting}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.32\linewidth]{png/lattice_k2.png}\hfill
+    \includegraphics[width=0.32\linewidth]{png/lattice_k3.png}\hfill
+    \includegraphics[width=0.32\linewidth]{png/lattice_k4.png}
+    \caption{\textcolor{red}{Struktura macierzy skompresowanej narysowana rysowaczem z Zadania 3 dla macierzy siatki 3D: $k=2$ ($N=64$, $10$ liści), $k=3$ ($N=512$, $40$ liści) i $k=4$ ($N=4096$, $190$ liści), $\Delta=4{,}0$, $b=2$.}}
+    \label{fig:lattice}
+\end{figure}
+
+% =====================================================================
+\section{Mnożenie macierzy skompresowanej przez wektor}
+% =====================================================================
+
+\subsection{Opis i pseudokod}
+Mnożenie macierzy skompresowanej $H \in \mathbb{R}^{m \times n}$ przez wektor $x \in \mathbb{R}^{n}$ wykonujemy rekurencyjnie, przechodząc po drzewie kompresji, bez dekompresji macierzy do postaci gęstej.
+
+\paragraph{Liść.} Blok zapisany jako $H_{\text{blok}} = U D V^T$ mnożymy przez odpowiedni fragment wektora $x$ od prawej strony:
+\begin{equation}
+    y = U \big( D \, (V^T x) \big).
+\end{equation}
+Najpierw obliczamy $V^T x \in \mathbb{R}^{k}$, następnie skalujemy wynik przez wartości osobliwe $\sigma_r$, a na końcu mnożymy przez $U$. Dzięki temu nigdy nie tworzymy macierzy $m \times n$. Koszt wynosi $O(k(m+n))$ zamiast $O(mn)$. Dla liścia o rzędzie $0$ wynikiem jest wektor zerowy.
+
+\paragraph{Węzeł wewnętrzny.} Wektor $x$ dzielimy na dwie części $x_1 = x[1 \dots \lfloor n/2 \rfloor]$ oraz $x_2 = x[\lfloor n/2 \rfloor + 1 \dots n]$, zgodnie z podziałem kolumn macierzy na ćwiartki. Dla $H = \begin{bmatrix} H_{11} & H_{12} \\ H_{21} & H_{22} \end{bmatrix}$ mamy
+\begin{equation}
+    Hx = \begin{bmatrix} H_{11} x_1 + H_{12} x_2 \\ H_{21} x_1 + H_{22} x_2 \end{bmatrix}.
+\end{equation}
+Cztery iloczyny $H_{ij} x_j$ obliczamy rekurencyjnie, a wynik składamy z dwóch połówek: górna to suma $y_{11} + y_{12}$, dolna to suma $y_{21} + y_{22}$. Rozmiar wektora wynikowego jest równy liczbie wierszy macierzy, a rekurencja kończy się w liściach drzewa.
+
+
+\begin{algorithm}[H]
+\caption{Mnożenie macierzy skompresowanej przez wektor}\label{alg:matvec}
+\begin{algorithmic}[1]
+\Function{MatVec}{$node, x$}
+
+    \If{$node.is\_leaf$}
+        \If{$node.svd\_decomp$ nie istnieje}
+            \State \textbf{zgłoś błąd: liść bez dekompozycji SVD}
+        \EndIf
+        \State $(U, \sigma, V^T) \gets node.svd\_decomp$
+        \State $m \gets \text{rows}(U)$
+        \State $n \gets \text{cols}(V^T)$
+        \State $k \gets \text{size}(\sigma)$
+
+        \If{$k = 0$}
+            \State \Return $\vec{0} \in \mathbb{R}^{m}$
+        \EndIf
+
+        \For{$r \gets 1$ \textbf{to} $k$} \Comment{$t = D \cdot (V^T x)$}
+            \State $t_r \gets \sigma_r \cdot \sum_{j=1}^{n} V^T_{rj} \cdot x_j$
+        \EndFor
+
+        \For{$i \gets 1$ \textbf{to} $m$} \Comment{$y = U \cdot t$}
+            \State $y_i \gets \sum_{r=1}^{k} U_{ir} \cdot t_r$
+        \EndFor
+
+        \State \Return $y$
+    \EndIf
+
+    \State $n \gets \text{size}(x)$
+    \State $n_1 \gets \lfloor n / 2 \rfloor$
+    \State $x_1 \gets x[1 \dots n_1]$
+    \State $x_2 \gets x[n_1 + 1 \dots n]$
+
+    \State $y_{11} \gets \Call{MatVec}{node.children[1], x_1}$
+    \State $y_{12} \gets \Call{MatVec}{node.children[2], x_2}$
+    \State $y_{21} \gets \Call{MatVec}{node.children[3], x_1}$
+    \State $y_{22} \gets \Call{MatVec}{node.children[4], x_2}$
+
+    \State \Return $\big[\, y_{11} + y_{12} \;;\; y_{21} + y_{22} \,\big]$ \Comment{konkatenacja: górna i dolna połowa wyniku}
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Złożoność obliczeniowa}
+{\color{red}
+Dla liścia o wymiarach $m\times n$ i rzędzie $k$ algorytm wykonuje mnożenie $V^T x$ (koszt $O(kn)$), skalowanie przez wartości osobliwe $O(k)$ oraz mnożenie $U t$ (koszt $O(km)$). Łączny koszt liścia wynosi więc $O\big(k(m+n)\big)$, a pamięć $O\big(k(m+n)\big)$ zamiast $O(mn)$ dla macierzy gęstej. Koszt całego drzewa jest sumą kosztów wszystkich liści:
+\[
+    T_{\text{matvec}} = O\Big(\sum_{\text{liście}} k_l (m_l + n_l)\Big).
+\]
+Dla pełnego drzewa o liściach $s\times s$ i rzędzie $k$ liczba liści wynosi $(N/s)^2$, więc $T_{\text{matvec}} = O(k N^2/s)$. Dla pojedynczego liścia w korzeniu (rząd $k$ stały) koszt jest liniowy: $O(kN)$. Mnożenie macierzy gęstej przez wektor ma koszt $O(N^2)$.
+\par}
+
+\subsection{Realizacja w języku C++}
+\begin{lstlisting}[caption={Implementacja mnożenia macierzy skompresowanej przez wektor}, label={lst:matvec_impl}]
+
+template <typename T>
+std::vector<T> mul_vector(const QuadNode<T> &a, std::vector<T> &b, T delta,
+                          std::size_t rank_limit) {
+  if (a.is_leaf) {
+    if (!a.svd_decomp.has_value()) {
+      throw std::runtime_error("Leaf without SVD decomposition");
+    }
+
+    const auto &svd = *a.svd_decomp;
+
+    const auto rank = svd.sigma.size();
+    const auto rows = svd.u.rows();
+    const auto cols = svd.v_trans.cols();
+
+    if (rank == 0) {
+      return std::vector<T>(rows, T{});
+    }
+
+    std::vector<T> temp(rank, T{});
+
+    for (size_t i = 0; i < rank; ++i) {
+      for (size_t j = 0; j < cols; ++j) {
+        temp[i] += svd.v_trans(i, j) * b[j];
+      }
+
+      temp[i] *= svd.sigma[i];
+    }
+
+    std::vector<T> result(rows, T{});
+
+    for (size_t i = 0; i < rows; ++i) {
+      for (size_t j = 0; j < rank; ++j) {
+        result[i] += svd.u(i, j) * temp[j];
+      }
+    }
+
+    return result;
+  }
+
+  const auto mid = b.begin() + b.size() / 2;
+  auto X1 = std::vector<T>(b.begin(), mid);
+  auto X2 = std::vector<T>(mid, b.end());
+
+  auto Y11 = mutils::compress::mul_vector(a.children[0], X1, delta, rank_limit);
+  auto Y12 = mutils::compress::mul_vector(a.children[1], X2, delta, rank_limit);
+  auto Y21 = mutils::compress::mul_vector(a.children[2], X1, delta, rank_limit);
+  auto Y22 = mutils::compress::mul_vector(a.children[3], X2, delta, rank_limit);
+
+  std::vector<T> result;
+  result.reserve(Y11.size() + Y21.size());
+
+  for (size_t i = 0; i < Y11.size(); ++i) {
+    result.push_back(Y11[i] + Y12[i]);
+  }
+
+  for (size_t i = 0; i < Y21.size(); ++i) {
+    result.push_back(Y21[i] + Y22[i]);
+  }
+
+  return result;
+}
+\end{lstlisting}
+
+% =====================================================================
+\section{Mnożenie macierzy skompresowanej przez samą siebie}
+% =====================================================================
+
+
+\subsection{Opis i pseudokod}
+Rozważamy iloczyn $C = A \cdot B$, gdzie $A \in \mathbb{R}^{m \times n}$ i $B \in \mathbb{R}^{n \times p}$ są macierzami skompresowanymi, a wynik również jest zwracany w postaci drzewa czwórkowego. Zakładamy, że podział kolumn macierzy $A$ i wierszy macierzy $B$ jest taki sam (w obu przypadkach indeks podziału to $\lfloor n/2 \rfloor$), więc iloczyn blokowy ma postać:
+\begin{equation}
+    C_{ij} = A_{i1} B_{1j} + A_{i2} B_{2j}, \qquad i, j \in \{1, 2\}.
+\end{equation}
+Algorytm rozróżnia trzy przypadki w zależności od typu węzłów.
+
+\paragraph{Liść $\times$ liść.} Jeżeli $A = U_A D_A V_A^T$ oraz $B = U_B D_B V_B^T$, to
+\begin{equation}
+    AB = U_A \underbrace{\big( D_A (V_A^T U_B) D_B \big)}_{C_{\text{rdz}} \,\in\, \mathbb{R}^{k_A \times k_B}} V_B^T .
+\end{equation}
+Macierz $C_{\text{rdz}}$ jest małą macierzą gęstą, więc stosujemy do niej częściowe SVD z zadania 3, $C_{\text{rdz}} \approx U_C D_C V_C^T$. Wówczas $AB \approx (U_A U_C)\, D_C\, (V_C^T V_B^T)$. Rząd wyniku wynosi co najwyżej $\min(k_A, k_B) \le b$, zatem wynikiem jest liść bez dalszego podziału. Jeśli któryś z bloków jest zerowy, wynikiem jest liść zerowy o rzędzie $0$.
+
+\paragraph{Węzeł wewnętrzny $\times$ węzeł wewnętrzny.} Obliczamy osiem iloczynów podbloków (rekurencyjnie) i łączymy je cztery razy procedurą dodawania macierzy skompresowanych (rozdział~\ref{sec:add}), zgodnie ze wzorem blokowym powyżej. Wynikiem jest węzeł wewnętrzny z czterema potomkami.
+
+\paragraph{Liść $\times$ węzeł wewnętrzny (i odwrotnie).} Liść dzielimy na cztery podbloki procedurą \textsc{SplitLeaf}, a następnie postępujemy jak w przypadku dwóch węzłów wewnętrznych.
+
+\paragraph{Podział liścia.} Dla bloku $A = U D V^T$ podział na ćwiartki nie wymaga żadnych obliczeń. Jeśli $U_i$ oznacza wiersze macierzy $U$ należące do $i$-tego pasa wierszy, a $V_j^T$ kolumny macierzy $V^T$ należące do $j$-tego pasa kolumn, to $A_{ij} = U_i D V_j^T$. Każda ćwiartka ma więc ten sam rząd co oryginalny blok i zachowuje własność liścia.
+
+\begin{algorithm}[H]
+\caption{Podział liścia na cztery podbloki}\label{alg:splitleaf}
+\begin{algorithmic}[1]
+\Function{SplitLeaf}{$leaf$}
+    \State $(U, \sigma, V^T) \gets leaf.svd\_decomp$
+    \State $m \gets \text{rows}(U), \quad n \gets \text{cols}(V^T), \quad k \gets \text{size}(\sigma)$
+    \State $m_1 \gets \lfloor m/2 \rfloor, \quad m_2 \gets m - m_1$
+    \State $n_1 \gets \lfloor n/2 \rfloor, \quad n_2 \gets n - n_1$
+    \State $node \gets$ węzeł wewnętrzny z widokiem $leaf.view$
+
+    \For{$i \gets 1$ \textbf{to} $2$}
+        \For{$j \gets 1$ \textbf{to} $2$}
+            \State $U^{(i)} \gets$ wiersze macierzy $U$ z $i$-tego pasa wierszy \Comment{$m_i \times k$}
+            \State $V^{(j)T} \gets$ kolumny macierzy $V^T$ z $j$-tego pasa kolumn \Comment{$k \times n_j$}
+            \State $view_{ij} \gets$ podmacierz widoku $leaf.view$ odpowiadająca ćwiartce $(i, j)$
+            \State Dołącz do $node.children$ liść $\text{CreateLeaf}\big(view_{ij},\, (U^{(i)}, \sigma, V^{(j)T})\big)$
+        \EndFor
+    \EndFor
+
+    \State \Return $node$ \Comment{potomkowie w kolejności: 11, 12, 21, 22}
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[H]
+\caption{Mnożenie macierzy skompresowanej przez samą siebie}\label{alg:matmat}
+\begin{algorithmic}[1]
+\Function{MatMul}{$A, B, \Delta, b$}
+
+    \If{$A.is\_leaf$ \textbf{and} $B.is\_leaf$}
+        \If{$A$ i $B$ nie mają dekompozycji SVD} \Comment{bloki zerowe}
+            \State \Return liść zerowy o wymiarach $\text{rows}(A) \times \text{cols}(B)$ i rzędzie $0$
+        \EndIf
+        \State $(U_A, \sigma_A, V_A^T) \gets A.svd\_decomp$
+        \State $(U_B, \sigma_B, V_B^T) \gets B.svd\_decomp$
+        \State $S \gets V_A^T \cdot U_B$ \Comment{$k_A \times k_B$}
+        \For{$i \gets 1$ \textbf{to} $k_A$}
+            \For{$j \gets 1$ \textbf{to} $k_B$}
+                \State $C_{ij} \gets \sigma_{A,i} \cdot S_{ij} \cdot \sigma_{B,j}$
+            \EndFor
+        \EndFor
+        \State $(U_C, \sigma_C, V_C^T, k_C) \gets \Call{PartialSVD}{C, b, \Delta, N_{\text{iter}}}$
+        \State $U \gets U_A \cdot U_C$
+        \State $V^T \gets V_C^T \cdot V_B^T$
+        \State \Return $\text{CreateLeaf}(\text{rows}(A), \text{cols}(B), k_C, U, \sigma_C, V^T)$
+    \EndIf
+
+    \If{$A.is\_leaf$}
+        \State $A \gets \Call{SplitLeaf}{A}$
+    \ElsIf{$B.is\_leaf$}
+        \State $B \gets \Call{SplitLeaf}{B}$
+    \EndIf
+
+    \For{$i \gets 1$ \textbf{to} $2$}
+        \For{$j \gets 1$ \textbf{to} $2$}
+            \State $P_1 \gets \Call{MatMul}{A.children[i,1],\, B.children[1,j],\, \Delta, b}$
+            \State $P_2 \gets \Call{MatMul}{A.children[i,2],\, B.children[2,j],\, \Delta, b}$
+            \State $C_{ij} \gets \Call{AddCompressed}{P_1, P_2, \Delta, b}$
+        \EndFor
+    \EndFor
+
+    \State \Return $\Call{CompressionNode}{C_{11}, C_{12}, C_{21}, C_{22}}$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Złożoność obliczeniowa}
+{\color{red}
+Dla liścia $\times$ liścia koszt wynosi: mnożenie $V_A^T U_B$ ($k_A \times n$ razy $n \times k_B$) $O(k_A n k_B)$, częściowe SVD macierzy $C$ o rozmiarze $k_A\times k_B$ (iteracyjnie, z limitem $b$), mnożenie $U_A U_C$ ($O(m k_A k_C)$) oraz $V_C^T V_B^T$ ($O(k_C k_B p)$). Dla węzłów wewnętrznych algorytm wykonuje osiem rekurencyjnych mnożeń bloków o połowę mniejszych oraz cztery dodawania, więc
+\[
+    T_{\text{matmul}}(N) = 8\,T_{\text{matmul}}(N/2) + 4\,T_{\text{add}}(N/2).
+\]
+W najgorszym przypadku (pełne drzewo, brak kompresji) daje to $O(N^3)$, tak jak dla macierzy gęstych. W praktyce liście mają mały rząd $k \ll s$, a drzewo jest płytkie, więc czas jest znacznie mniejszy. Pamięć wyniku zależy od liczby liści i ich rzędów; dla pojedynczego liścia jest to $O\big(k(m+p)\big)$ zamiast $O(mp)$.
+\par}
+
+\subsection{Realizacja w języku C++}
+\begin{lstlisting}[caption={Implementacja mnożenia macierzy skompresowanej przez samą siebie}, label={lst:matmat_impl}]
+
+template <typename T> QuadNode<T> split_leaf(const QuadNode<T> &leaf) {
+  const auto &s = *leaf.svd_decomp;
+  const std::size_t rows = s.u.rows();
+  const std::size_t cols = s.v_trans.cols();
+  const std::size_t rank = s.sigma.size();
+
+  const std::size_t rtop = rows / 2;
+  const std::size_t cleft = cols / 2;
+
+  const std::size_t row_start[2] = {0, rtop};
+  const std::size_t row_len[2] = {rtop, rows - rtop};
+  const std::size_t col_start[2] = {0, cleft};
+  const std::size_t col_len[2] = {cleft, cols - cleft};
+
+  QuadNode<T> node;
+  node.is_leaf = false;
+  node.view = leaf.view;
+  node.children.reserve(4);
+
+  for (std::size_t i = 0; i < 2; ++i) {
+    for (std::size_t j = 0; j < 2; ++j) {
+      SvdDecompMatrices<T> child;
+      child.b = rank;
+      child.sigma = s.sigma;
+      child.u = Matrix2x<T>(row_len[i], rank);
+      child.v_trans = Matrix2x<T>(rank, col_len[j]);
+
+      for (std::size_t r = 0; r < row_len[i]; ++r)
+        for (std::size_t k = 0; k < rank; ++k)
+          child.u(r, k) = s.u(row_start[i] + r, k);
+
+      for (std::size_t k = 0; k < rank; ++k)
+        for (std::size_t c = 0; c < col_len[j]; ++c)
+          child.v_trans(k, c) = s.v_trans(k, col_start[j] + c);
+
+      node.children.push_back(
+          QuadNode<T>::leaf(leaf.view.submatrix_view(row_start[i], col_start[j],
+                                                     row_len[i], col_len[j]),
+                            child));
+    }
+  }
+  return node;
+}
+
+template <typename T>
+QuadNode<T> mul_matrix(const QuadNode<T> &a, const QuadNode<T> &b, T delta,
+                       std::size_t rank_limit) {
+  if (a.is_leaf and b.is_leaf) {
+    if (!a.svd_decomp.has_value() and !b.svd_decomp.has_value()) {
+      const auto rows = a.view.rows();
+      const auto cols = b.view.cols();
+
+      auto zero_matrix = std::make_shared<Matrix2x<T>>(rows, cols);
+
+      SvdDecompMatrices<T> zero_svd;
+      zero_svd.b = 0;
+      zero_svd.u = Matrix2x<T>(rows, 0);
+      zero_svd.v_trans = Matrix2x<T>(0, cols);
+      zero_svd.sigma = {};
+
+      auto view = zero_matrix->submatrix_view(0, 0, rows, cols);
+
+      return QuadNode<T>::leaf(view, zero_svd);
+    }
+    if (a.svd_decomp.has_value() && b.svd_decomp.has_value()) {
+
+      const auto &A = *a.svd_decomp;
+      const auto &B = *b.svd_decomp;
+
+      auto S = matrix_mul(A.v_trans, B.u);
+
+      Matrix2x<T> C(A.sigma.size(), B.sigma.size());
+
+      for (size_t i = 0; i < A.sigma.size(); ++i) {
+        for (size_t j = 0; j < B.sigma.size(); ++j) {
+          C(i, j) = A.sigma[i] * S(i, j) * B.sigma[j];
+        }
+      }
+
+      auto core_svd = svd(C, rank_limit, delta);
+
+      SvdDecompMatrices<T> result_svd;
+
+      result_svd.u = matrix_mul(A.u, core_svd.u);
+      result_svd.v_trans = matrix_mul(core_svd.v_trans, B.v_trans);
+      result_svd.sigma = core_svd.sigma;
+      result_svd.b = result_svd.sigma.size();
+
+      const auto rows = result_svd.u.rows();
+      const auto cols = result_svd.v_trans.cols();
+
+      Matrix2xView<T> result_view(static_cast<T *>(nullptr), cols, 0, 0, rows,
+                                  cols);
+
+      return QuadNode<T>::leaf(result_view, result_svd);
+    }
+  }
+
+  if (!a.is_leaf and !b.is_leaf) {
+    // TOP LEFT
+    auto A1B1 = mul_matrix(a.children[0], b.children[0], delta, rank_limit);
+    auto A2B3 = mul_matrix(a.children[1], b.children[2], delta, rank_limit);
+    auto top_left = add(A1B1, A2B3, delta, rank_limit);
+
+    // TOP RIGHT
+    auto A1B2 = mul_matrix(a.children[0], b.children[1], delta, rank_limit);
+    auto A2B4 = mul_matrix(a.children[1], b.children[3], delta, rank_limit);
+    auto top_right = add(A1B2, A2B4, delta, rank_limit);
+
+    // BOTTOM LEFT
+    auto A3B1 = mul_matrix(a.children[2], b.children[0], delta, rank_limit);
+    auto A4B3 = mul_matrix(a.children[3], b.children[2], delta, rank_limit);
+    auto bot_left = add(A3B1, A4B3, delta, rank_limit);
+
+    // BOTTOM RIGHT
+    auto A3B2 = mul_matrix(a.children[2], b.children[1], delta, rank_limit);
+    auto A4B4 = mul_matrix(a.children[3], b.children[3], delta, rank_limit);
+    auto bot_right = add(A3B2, A4B4, delta, rank_limit);
+
+    QuadNode<T> result;
+    result.is_leaf = false;
+    result.view = a.view;
+    result.children.reserve(4);
+    result.children.push_back(top_left);
+    result.children.push_back(top_right);
+    result.children.push_back(bot_left);
+    result.children.push_back(bot_right);
+
+    return result;
+  }
+
+  if (a.is_leaf and !b.is_leaf) {
+    auto a_split = split_leaf(a);
+
+    // TOP LEFT
+    auto A1B1 =
+        mul_matrix(a_split.children[0], b.children[0], delta, rank_limit);
+    auto A2B3 =
+        mul_matrix(a_split.children[1], b.children[2], delta, rank_limit);
+    auto top_left = add(A1B1, A2B3, delta, rank_limit);
+
+    // TOP RIGHT
+    auto A1B2 =
+        mul_matrix(a_split.children[0], b.children[1], delta, rank_limit);
+    auto A2B4 =
+        mul_matrix(a_split.children[1], b.children[3], delta, rank_limit);
+    auto top_right = add(A1B2, A2B4, delta, rank_limit);
+
+    // BOTTOM LEFT
+    auto A3B1 =
+        mul_matrix(a_split.children[2], b.children[0], delta, rank_limit);
+    auto A4B3 =
+        mul_matrix(a_split.children[3], b.children[2], delta, rank_limit);
+    auto bot_left = add(A3B1, A4B3, delta, rank_limit);
+
+    // BOTTOM RIGHT
+    auto A3B2 =
+        mul_matrix(a_split.children[2], b.children[1], delta, rank_limit);
+    auto A4B4 =
+        mul_matrix(a_split.children[3], b.children[3], delta, rank_limit);
+    auto bot_right = add(A3B2, A4B4, delta, rank_limit);
+
+    QuadNode<T> result;
+    result.is_leaf = false;
+    result.view = a.view;
+    result.children.reserve(4);
+
+    result.children.push_back(top_left);
+    result.children.push_back(top_right);
+    result.children.push_back(bot_left);
+    result.children.push_back(bot_right);
+
+    return result;
+  }
+
+  if (!a.is_leaf and b.is_leaf) {
+    auto b_split = split_leaf(b);
+
+    // TOP LEFT
+    auto A1B1 =
+        mul_matrix(a.children[0], b_split.children[0], delta, rank_limit);
+    auto A2B3 =
+        mul_matrix(a.children[1], b_split.children[2], delta, rank_limit);
+    auto top_left = add(A1B1, A2B3, delta, rank_limit);
+
+    // TOP RIGHT
+    auto A1B2 =
+        mul_matrix(a.children[0], b_split.children[1], delta, rank_limit);
+    auto A2B4 =
+        mul_matrix(a.children[1], b_split.children[3], delta, rank_limit);
+    auto top_right = add(A1B2, A2B4, delta, rank_limit);
+
+    // BOTTOM LEFT
+    auto A3B1 =
+        mul_matrix(a.children[2], b_split.children[0], delta, rank_limit);
+    auto A4B3 =
+        mul_matrix(a.children[3], b_split.children[2], delta, rank_limit);
+    auto bot_left = add(A3B1, A4B3, delta, rank_limit);
+
+    // BOTTOM RIGHT
+    auto A3B2 =
+        mul_matrix(a.children[2], b_split.children[1], delta, rank_limit);
+    auto A4B4 =
+        mul_matrix(a.children[3], b_split.children[3], delta, rank_limit);
+    auto bot_right = add(A3B2, A4B4, delta, rank_limit);
+
+    QuadNode<T> result;
+    result.is_leaf = false;
+    result.view = a.view;
+    result.children.reserve(4);
+
+    result.children.push_back(top_left);
+    result.children.push_back(top_right);
+    result.children.push_back(bot_left);
+    result.children.push_back(bot_right);
+
+    return result;
+  }
+}
+\end{lstlisting}
+
+% =====================================================================
+\section{Dodawanie macierzy skompresowanych}
+% =====================================================================
+
+\subsection{Opis i pseudokod}
+{\color{red}
+Dodawanie działa rekurencyjnie na drzewach czwórkowych i rozróżnia następujące przypadki.
+\begin{itemize}
+    \item \textbf{Blok zerowy.} Jeśli jeden z węzłów jest liściem o rzędzie $0$ (lub bez dekompozycji), wynikiem jest drugi węzeł.
+    \item \textbf{Liść $+$ liść.} Dla $A_1 = U_1 D_1 V_1^T$ i $A_2 = U_2 D_2 V_2^T$ tworzymy macierze $X = [U_1 D_1 \mid U_2 D_2]$ oraz $Y^T = \begin{bmatrix} V_1^T \\ V_2^T \end{bmatrix}$. Wówczas $A_1 + A_2 = X Y^T$ ma rząd co najwyżej $k_1 + k_2$. Implementacja jawnie tworzy gęstą macierz $M = X Y^T$ i wykonuje na niej częściowe SVD z parametrami $(\Delta, b)$, więc wynik jest ponownie liściem, a rząd wyniku jest ograniczony przez $b$. Odrzucane są wartości osobliwe mniejsze od $\Delta$.
+    \item \textbf{Różne struktury drzew.} Jeśli jeden z węzłów jest liściem, a drugi węzłem wewnętrznym, liść jest dzielony procedurą \textsc{SplitLeaf} na cztery ćwiartki o tym samym rzędzie. Następnie dodawanie wykonuje się dla pasujących ćwiartek.
+    \item \textbf{Węzeł wewnętrzny $+$ węzeł wewnętrzny.} Wynikiem jest węzeł wewnętrzny z czterema potomkami; potomek $i$ powstaje przez rekurencyjne dodanie $A_i + B_i$.
+\end{itemize}
+\par}
+
+\begin{algorithm}[H]
+\caption{Dodawanie macierzy skompresowanych}\label{alg:add}
+\begin{algorithmic}[1]
+\Function{AddCompressed}{$node_A, node_B$}
+    \State \textcolor{red}{\textbf{if} $\Call{IsZero}{node_A}$ \textbf{then} \Return $node_B$}
+    \State \textcolor{red}{\textbf{if} $\Call{IsZero}{node_B}$ \textbf{then} \Return $node_A$}
+    \State \textcolor{red}{\textbf{if} $node_A.is\_leaf$ \textbf{and} $node_B.is\_leaf$ \textbf{then}}
+    \State \textcolor{red}{\quad $X \gets [U_A \operatorname{diag}(\sigma_A) \mid U_B \operatorname{diag}(\sigma_B)]$}
+    \State \textcolor{red}{\quad $Y^T \gets [\,V_A^T\,;\,V_B^T\,]$}
+    \State \textcolor{red}{\quad $M \gets X Y^T$ \Comment{gęsta macierz $m\times n$}}
+    \State \textcolor{red}{\quad $(U_C,\sigma_C,V_C^T) \gets \Call{PartialSVD}{M, b, \Delta}$}
+    \State \textcolor{red}{\quad \Return $\text{CreateLeaf}(node_A.view, (U_C,\sigma_C,V_C^T))$}
+    \State \textcolor{red}{\textbf{end if}}
+    \State \textcolor{red}{\textbf{if} $node_A.is\_leaf$ \textbf{then} $node_A \gets \Call{SplitLeaf}{node_A}$}
+    \State \textcolor{red}{\textbf{if} $node_B.is\_leaf$ \textbf{then} $node_B \gets \Call{SplitLeaf}{node_B}$}
+    \State \textcolor{red}{$node_C \gets$ węzeł wewnętrzny z widokiem $node_A.view$}
+    \State \textcolor{red}{\textbf{for} $i \gets 1$ \textbf{to} $4$ \textbf{do}}
+    \State \textcolor{red}{\quad $node_C.children[i] \gets \Call{AddCompressed}{node_A.children[i], node_B.children[i]}$}
+    \State \textcolor{red}{\textbf{end for}}
+    \State \textcolor{red}{\Return $node_C$}
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Złożoność obliczeniowa}
+{\color{red}
+Dla dwóch liści o wymiarach $m\times n$ i rzędach $k_1,k_2$ utworzenie $M = XY^T$ kosztuje $O\big(mn(k_1+k_2)\big)$ (użyte jest gęste mnożenie macierzy). Częściowe SVD macierzy $M$ działa iteracyjnie i kosztuje $O(b \cdot I \cdot mn)$, gdzie $I$ jest liczbą iteracji potęgowych zależną od separacji wartości osobliwych; łącznie koszt liścia to $O\big(mn(k_1+k_2+bI)\big)$, a pamięć $O(mn)$. Dla węzłów wewnętrznych koszt spełnia zależność
+\[
+    T_{\text{add}}(N) = 4\,T_{\text{add}}(N/2) + O(1),
+\]
+czyli drzewo ma $O(N^2/s^2)$ węzłów dla liści o boku $s$ i stałej wysokości. Dominują koszty operacji na liściach, a w szczególności jawne tworzenie gęstej macierzy $M$ i SVD; dla pojedynczego dużego liścia dodawanie jest więc kosztowne (patrz tabela~\ref{tab:extra}). Podział liścia \textsc{SplitLeaf} kopiuje tylko fragmenty $U$ i $V^T$ i ma koszt $O\big(k(m+n)\big)$.
+\par}
+
+\subsection{Realizacja w języku C++}
+\begin{lstlisting}[style=redcpp, caption={Implementacja dodawania macierzy skompresowanych}, label={lst:add_impl}]
+template <typename T>
+SvdDecompMatrices<T> add_leafs(const SvdDecompMatrices<T> &a,
+                               const SvdDecompMatrices<T> &b, T delta,
+                               std::size_t rank_limit) {
+  const size_t rows = a.u.rows();
+  const size_t cols = a.v_trans.cols();
+  const size_t rank_a = a.sigma.size();
+  const size_t rank_b = b.sigma.size();
+  const size_t total_rank = rank_a + rank_b;
+
+  Matrix2x<T> X(rows, total_rank);
+  Matrix2x<T> Yt(total_rank, cols);
+
+  for (size_t i = 0; i < rows; ++i) {
+    for (size_t j = 0; j < rank_a; ++j)
+      X(i, j) = a.u(i, j) * a.sigma[j];
+    for (size_t j = 0; j < rank_b; ++j)
+      X(i, rank_a + j) = b.u(i, j) * b.sigma[j];
+  }
+  for (size_t i = 0; i < rank_a; ++i)
+    for (size_t j = 0; j < cols; ++j)
+      Yt(i, j) = a.v_trans(i, j);
+  for (size_t i = 0; i < rank_b; ++i)
+    for (size_t j = 0; j < cols; ++j)
+      Yt(rank_a + i, j) = b.v_trans(i, j);
+
+  auto m = matrix_mul(X, Yt);
+  return svd(m, rank_limit, delta);
+}
+
+template <typename T> bool is_zero(const QuadNode<T> &n) {
+  return n.is_leaf and (!n.svd_decomp.has_value() || n.svd_decomp->b == 0);
+}
+
+template <typename T>
+QuadNode<T> add(const QuadNode<T> &a, const QuadNode<T> &b, T delta,
+                std::size_t rank_limit) {
+  if (is_zero(a)) return b;
+  if (is_zero(b)) return a;
+
+  if (a.is_leaf && b.is_leaf) {
+    return QuadNode<T>::leaf(
+        a.view, add_leafs(*a.svd_decomp, *b.svd_decomp, delta, rank_limit));
+  }
+
+  if (a.is_leaf) return add(split_leaf(a), b, delta, rank_limit);
+  if (b.is_leaf) return add(a, split_leaf(b), delta, rank_limit);
+
+  QuadNode<T> result;
+  result.is_leaf = false;
+  result.view = a.view;
+  result.children.reserve(4);
+  for (std::size_t i = 0; i < 4; ++i)
+    result.children.push_back(
+        add(a.children[i], b.children[i], delta, rank_limit));
+  return result;
+}
+\end{lstlisting}
+
+% =====================================================================
+\section{Rekonstrukcja macierzy gęstej z macierzy skompresowanej}
+% =====================================================================
+
+\subsection{Opis i pseudokod}
+{\color{red}
+Rekonstrukcję macierzy gęstej z macierzy skompresowanej wykonuje funkcja \texttt{decompress\_node(node)} z poprzedniego zadania. Dla liścia funkcja \texttt{reconstruct\_svd} oblicza blok
+\[
+    \hat A_{\text{blok}} = U \operatorname{diag}(\sigma) V^T, \qquad
+    \hat A_{ij} = \sum_{r=1}^{k} U_{ir}\,\sigma_r\,V^T_{rj},
+\]
+czyli wypełnia gęsty blok o wymiarach $m\times n$ z kosztem $O(mnk)$ i pamięcią $O(mn)$. Dla węzła wewnętrznego funkcja sprawdza, że ma cztery dzieci, rekurencyjnie rekonstruuje każde z nich i wpisuje je do odpowiedniej ćwiartki macierzy wynikowej: dla dziecka $k\in\{0,1,2,3\}$ przesunięcie wierszy wynosi $0$ dla $k<2$ i $\lfloor m/2\rfloor$ dla $k\ge 2$, a przesunięcie kolumn wynosi $0$ dla $k$ parzystych i $\lfloor n/2\rfloor$ dla $k$ nieparzystych. Łączny koszt to $O\big(\sum_{\text{liście}} m_l n_l k_l + N^2\big)$, a pamięć wyniku to $O(N^2)$. Wynik porównujemy z mnożeniem przez wektor w podrozdziale poniżej.
+\par}
+
+\subsection{Porównanie wyników mnożenia przez wektor}
+Niech $A$ będzie oryginalną macierzą gęstą, a $H$ jej postacią skompresowaną. Poprawność mnożenia macierzy skompresowanej przez wektor oceniamy, porównując wynik $Hx$ z wynikiem $Ax$ dla tego samego wektora $x$, za pomocą sumy kwadratów różnic:
+\begin{equation}
+    \|Ax - Hx\|_2^2 = \sum_{i=1}^{m} \Big( (Ax)_i - (Hx)_i \Big)^2 .
+\end{equation}
+
+{\color{red}
+Wektor $x\in\mathbb{R}^N$ generujemy deterministycznie generatorem \texttt{std::mt19937\_64} (ziarno $3000+N$) z rozkładem jednostajnym na $[-1,1]$; ten sam wektor jest używany dla macierzy gęstej $A$ i dla macierzy skompresowanej $H$. Wynik $Ax$ obliczamy podwójną pętlą po gęstej macierzy $A$, a wynik $Hx$ funkcją \texttt{mul\_vector}. Następnie liczymy sumę kwadratów różnic wszystkich $N$ składowych zgodnie ze wzorem powyżej (bez normalizacji, więc błąd rośnie wraz z kwadratem skali macierzy). Dla każdego rozmiaru obliczamy także macierz gęstą $\hat A$ przez \texttt{decompress\_node} i sprawdzamy, że $\|Ax-\hat Ax\|_2^2$ daje ten sam wynik co $\|Ax-Hx\|_2^2$ (różnica jest na poziomie zaokrągleń zmiennoprzecinkowych). Wyniki znajdują się w tabeli~\ref{tab:error}.
+\par}
+
+\begin{lstlisting}[style=redcpp, caption={Implementacja obliczania $\|Ax-Hx\|_2^2$}, label={lst:error_impl}]
+static std::vector<double> dense_matvec(const Matrix2x<double> &a,
+                                        const std::vector<double> &x) {
+  std::vector<double> y(a.rows(), 0.0);
+  for (std::size_t i = 0; i < a.rows(); ++i) {
+    for (std::size_t j = 0; j < a.cols(); ++j) {
+      y[i] += a(i, j) * x[j];
+    }
+  }
+  return y;
+}
+
+double matvec_error_sq(const Matrix2x<double> &a,
+                       const mutils::compress::QuadNode<double> &root,
+                       const std::vector<double> &x,
+                       double delta, std::size_t rank_limit) {
+  const auto y_dense = dense_matvec(a, x);
+  auto x_copy = x;
+  const auto y_comp = mutils::compress::mul_vector(
+      root, x_copy, delta, rank_limit);
+
+  double sum = 0.0;
+  for (std::size_t i = 0; i < y_dense.size(); ++i) {
+    const double diff = y_dense[i] - y_comp[i];
+    sum += diff * diff;
+  }
+  return sum;
+}
+\end{lstlisting}
+
+% =====================================================================
+\section{Benchmarki}
+% =====================================================================
+
+\subsection{Specyfikacja komputera}
+Wszystkie obliczenia wykonano na procesorze Intel i5-1135G7 (4.2GHz) z pamięcią RAM 16GB. Pamięć cache L1, L2 i L3 procesora mają odpowiednio 80KB, 1.15MB (na rdzeń) i 8MB (współdzielona). Procesor wspiera wektorowe instrukcje z zestawu AVX-512.
+
+{\color{red}
+Kompilacja: \texttt{g++ 16.0.1} (GCC, wersja rozwojowa z 15 marca 2026, \texttt{x86\_64}), standard C++23, flagi optymalizacji \texttt{-O3 -mtune=native -march=native}. System operacyjny: Linux Mint 22 (jądro Linux 6.8.0-151-generic).
+\par}
+
+\subsection{Metodologia pomiarów}
+{\color{red}
+Macierze testowe generujemy deterministycznie funkcją \texttt{make\_lattice\_matrix} (plik \texttt{lab4/src/lattice.hpp}) dla $N=2^{3k}$, $k\in\{2,3,4\}$ (czyli $N=64,512,4096$). Każda macierz ma strukturę trójwymiarowej siatki sześciennej opisaną w pierwszej sekcji: wiersz odpowiada wierzchołkowi, a niezerowe losowe wpisy występują tylko w kolumnach sąsiadujących wierzchołków. Do kompresji używamy rekurencyjnej funkcji \texttt{compress} z Zadania 3 z parametrami $\Delta=4{,}0$ i $b=2$. Dla trzech rozmiarów otrzymujemy drzewa z odpowiednio $10$, $40$ i $190$ liśćmi. Czas mnożenia przez wektor mierzymy zegarem \texttt{std::chrono::steady\_clock}. Najpierw wykonujemy pomiar próbny i dobieramy liczbę powtórzeń tak, aby jeden pomiar trwał około $0{,}15$~s. Następnie wykonujemy 5 niezależnych pomiarów, dzielimy czas przez liczbę powtórzeń i przyjmujemy medianę; wynik używamy do zapobieżenia optymalizacji (sumujemy pierwszy element wektora wynikowego). Czas samej kompresji nie jest wliczany do czasu mnożenia. Wektor $x$ jest generowany generatorem \texttt{std::mt19937\_64} z ziarnem $3000+N$ i rozkładem jednostajnym na $[-1,1]$. Dla operacji dodatkowych (\texttt{mul\_matrix}, \texttt{add}) stosujemy tę samą metodę; gdy pojedyncze wywołanie jest dłuższe niż $0{,}05$~s, wykonujemy mniejszą liczbę powtórzeń (1--3).
+\par}
+
+\subsection{Mnożenie macierzy skompresowanej przez wektor}
+
+Pomiary wykonano dla macierzy o rozmiarze $N = \Nsize{k}$, gdzie $k \in \{2, 3, 4\}$.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Czas mnożenia macierzy skompresowanej przez wektor w zależności od rozmiaru macierzy.}
+    \label{tab:matvec_times}
+    \begin{tabular}{rrr}
+        \toprule
+        $k$ & $N = \Nsize{k}$ & Czas [ms] \\
+        \midrule
+        2 & \textcolor{red}{64} & \textcolor{red}{0.000376} \\
+        3 & \textcolor{red}{512} & \textcolor{red}{0.003054} \\
+        4 & \textcolor{red}{4096} & \textcolor{red}{0.041211} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.8\linewidth]{png/matvec_time.png}
+    \caption{Czas mnożenia macierzy skompresowanej przez wektor w zależności od rozmiaru macierzy $N = \Nsize{k}$, $k = 2, 3, 4$.}
+    \label{fig:matvec_time}
+\end{figure}
+
+\subsubsection{Dopasowanie krzywej $\alpha N^{\beta}$}
+Do zmierzonych czasów dopasowano funkcję
+\begin{equation}
+    t(N) = \alpha N^{\beta},
+\end{equation}
+{\color{red}
+Funkcję $t(N)=\alpha N^{\beta}$ dopasowano metodą najmniejszych kwadratów w skali logarytmicznej. Po logarytmowaniu otrzymujemy zależność liniową
+\[
+    \ln t = \ln \alpha + \beta \ln N,
+\]
+do której stosujemy zwykłą regresję liniową dla trzech punktów pomiarowych $(N_i,t_i)$. Czas $t$ jest wyrażony w milisekundach, więc $\alpha$ ma jednostkę ms. Wyznaczone parametry to $\alpha \approx 3{,}152\cdot 10^{-6}$~ms oraz $\beta\approx 1{,}129$. Krzywą dopasowania pokazano na rysunku~\ref{fig:matvec_fit}.
+\par}
+
+\begin{table}[htbp]
+    \centering
+    \caption{Wyznaczone parametry dopasowania $\alpha N^{\beta}$.}
+    \label{tab:fit}
+    \begin{tabular}{lrr}
+        \toprule
+        Operacja & $\alpha$ & $\beta$ \\
+        \midrule
+        Mnożenie przez wektor (macierz skompresowana) & \textcolor{red}{$3{,}152\cdot 10^{-6}$~ms} & \textcolor{red}{1{,}129} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.8\linewidth]{png/matvec_fit.png}
+    \caption{Czasy mnożenia macierzy skompresowanej przez wektor wraz z dopasowaną krzywą $\alpha N^{\beta}$ (skala logarytmiczna).}
+    \label{fig:matvec_fit}
+\end{figure}
+
+\subsubsection{Złożoność eksperymentalna}
+{\color{red}
+Wyznaczony wykładnik wynosi $\beta\approx 1{,}129$, czyli zależność jest bliska liniowej. Jest to zgodne z analizą teoretyczną z sekcji~1: koszt mnożenia jest sumą kosztów liści $O(k_l(m_l+n_l))$. Dla macierzy siatki 3D drzewo ma $10$, $40$ i $190$ liści, więc rośnie ono wraz z $N$, ale znacznie wolniej niż gęsta macierz $N\times N$. Lekko większy wykładnik niż $1$ wynika ze wzrostu liczby liści oraz z narzutu na alokację wektorów \texttt{X1}, \texttt{X2} i wyników w każdym wywołaniu rekurencyjnym. Dla porównania mnożenie gęstej macierzy przez wektor ma koszt $O(N^2)$, czyli dla $N=4096$ jest teoretycznie setki razy większe. Otrzymany wynik pokazuje główną zaletę macierzy skompresowanych: dla lokalnej struktury siatki 3D mnożenie przez wektor rośnie prawie liniowo, a nie kwadratowo.
+\par}
+
+\subsection{Pozostałe operacje}
+{\color{red}
+Dla tych samych macierzy zmierzono również czas kompresji, czas mnożenia macierzy skompresowanej przez samą siebie (\texttt{mul\_matrix}) oraz czas dodawania dwóch kopii macierzy skompresowanej (\texttt{add}). Wyniki zestawiono w tabeli~\ref{tab:extra}.
+\par}
+\begin{table}[H]
+    \centering
+    \caption{\textcolor{red}{Liczba liści, czas kompresji oraz czasy mnożenia i dodawania macierzy skompresowanych.}}
+    \label{tab:extra}
+    \begin{tabular}{rrrrrr}
+        \toprule
+        \textcolor{red}{$k$} & \textcolor{red}{$N=2^{3k}$} & \textcolor{red}{liście} & \textcolor{red}{kompresja [s]} & \textcolor{red}{\texttt{mul\_matrix} [ms]} & \textcolor{red}{\texttt{add} [ms]} \\
+        \midrule
+        \textcolor{red}{2} & \textcolor{red}{64} & \textcolor{red}{10} & \textcolor{red}{0.001511} & \textcolor{red}{0.005386} & \textcolor{red}{0.000320} \\
+        \textcolor{red}{3} & \textcolor{red}{512} & \textcolor{red}{40} & \textcolor{red}{0.564377} & \textcolor{red}{0.216235} & \textcolor{red}{0.001547} \\
+        \textcolor{red}{4} & \textcolor{red}{4096} & \textcolor{red}{190} & \textcolor{red}{111.764734} & \textcolor{red}{18.685271} & \textcolor{red}{0.012378} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+{\color{red}
+Czas kompresji rośnie silnie z rozmiarem, ponieważ iteracyjne SVD jest wykonywane dla wielu bloków drzewa (dla $N=4096$ trwa około $111{,}8$~s). Mnożenie macierzy przez samą siebie rośnie jeszcze szybciej niż liniowo (dla $N=4096$ około $18{,}7$~ms) z powodu rekurencyjnych iloczynów bloków, operacji dodawania oraz gęstego mnożenia macierzy w liściach. Dodawanie dwóch kopii macierzy jest bardzo szybkie (dla $N=4096$ około $0{,}012$~ms), ponieważ większość liści to bloki zerowe, dla których funkcja \texttt{add} od razu zwraca drugi węzeł. Poprawność iloczynu $H^2$ sprawdzono, porównując $H(Hx)$ z $A(Ax)$; wartości $\|A^2x-H^2x\|_2^2$ wynoszą $1{,}159\cdot10^3$, $1{,}262\cdot10^4$ i $1{,}372\cdot10^5$ dla $k=2,3,4$.
+\par}
+
+\subsection{Poprawność: porównanie $Ax$ i $Hx$}
+\begin{table}[htbp]
+    \centering
+    \caption{Błąd mnożenia przez wektor $\|Ax-Hx\|_2^2$ dla różnych rozmiarów macierzy.}
+    \label{tab:error}
+    \begin{tabular}{rrr}
+        \toprule
+        $k$ & $N = \Nsize{k}$ & $\|Ax-Hx\|_2^2$ \\
+        \midrule
+        2 & \textcolor{red}{64} & \textcolor{red}{$1.213173\cdot 10^{2}$} \\
+        3 & \textcolor{red}{512} & \textcolor{red}{$9.299440\cdot 10^{2}$} \\
+        4 & \textcolor{red}{4096} & \textcolor{red}{$8.798877\cdot 10^{3}$} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+{\color{red}
+Błąd $\|Ax-Hx\|_2^2$ wynika z ograniczenia rzędu liści do $b=2$ oraz progu $\Delta=4{,}0$: każdy liść zachowuje co najwyżej dwie wartości osobliwe, więc część składowych macierzy siatki nie jest reprezentowana. Wartości te rosną w przybliżeniu liniowo z $N$ (od $1{,}21\cdot10^2$ dla $N=64$ do $8{,}80\cdot10^3$ dla $N=4096$, czyli około $8$--$9$ razy przy wzroście $N$ ośmiokrotnie), co jest zgodne ze skalowaniem liczby wierszy lokalnej macierzy sąsiedztwa. Dla zrekonstruowanej macierzy gęstej $\hat A$ z \texttt{decompress\_node} otrzymano identyczne wartości $\|Ax-\hat Ax\|_2^2$ (różnice są na poziomie zaokrągleń), co potwierdza poprawność dekompresji i mnożenia przez wektor. Zmniejszenie $\Delta$ lub zwiększenie $b$ zmniejsza błąd, ale zwiększa liczbę liści i czas kompresji.
+\par}
+
+% =====================================================================
+\section{Wnioski}
+% =====================================================================
+{\color{red}
+\textbf{Podsumowanie.} Dla macierzy o strukturze trójwymiarowej siatki sześciennej kompresja SVD drzewa czwórkowego z Zadania 3 redukuje mnożenie przez wektor z $O(N^2)$ do zależności bliskiej liniowej: wyznaczono $\beta\approx 1{,}129$, a dla $N=4096$ czas wyniósł $0{,}0412$~ms przy $190$ liściach. Macierz skompresowana jest znacznie mniejsza niż macierz gęsta $4096\times4096$, ponieważ liście przechowują tylko faktory SVD o rzędzie co najwyżej $2$. Kompresja nie jest jednak darmowa: czas kompresji rósł od $0{,}0015$~s dla $N=64$ do $111{,}8$~s dla $N=4096$, a dokładność zależy od $\Delta$ i $b$; w naszym teście ograniczenie $b=2$ dało błąd $\|Ax-Hx\|_2^2$ rosnący od $1{,}21\cdot10^2$ do $8{,}80\cdot10^3$. Mnożenie macierzy skompresowanej przez samą siebie dla $N=4096$ trwało $18{,}7$~ms, a dodawanie było bardzo szybkie dzięki pomijaniu zerowych liści. Ograniczeniem implementacji jest m.in. jawne tworzenie gęstej macierzy w \texttt{add\_leafs} dla niezerowych liści, iteracyjne SVD zależne od separacji wartości osobliwych oraz alokacje wektorów w każdym wywołaniu \texttt{mul\_vector}.
+\par}
+
+\end{document}

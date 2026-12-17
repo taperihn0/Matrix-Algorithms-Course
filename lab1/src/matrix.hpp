@@ -86,6 +86,8 @@ public:
   Matrix2x<T> transpose() const;
 
   Matrix2x<T> &inverse(Matrix2x<T> &acc, enumMatMult alg = enumMatMult::Binet);
+  
+  void fill(T v);
 
 private:
   void check_index(size_type i, size_type j) const;
@@ -331,6 +333,10 @@ template <typename T> T *Matrix2x<T>::data() { return m_data.get(); }
 
 template <typename T> const T *Matrix2x<T>::data() const {
   return m_data.get();
+}
+
+template <typename T> void Matrix2x<T>::fill(T v) {
+  std::fill_n(data(), m_rows * m_cols, v);
 }
 
 template <typename T>

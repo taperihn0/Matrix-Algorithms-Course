@@ -642,21 +642,37 @@ template void mutils::laderman::laderman_matrix_mul_accum<mdouble>(
     Matrix2xView<mdouble> &, IntermediateBuffer<mdouble> &,
     IntermediateBuffer<mdouble> &);
 
+template Matrix2x<float> mutils::matrix_mul_alg<float, enumMatMult::Default>(
+    const Matrix2x<float> &, const Matrix2x<float> &);
+template Matrix2x<double> mutils::matrix_mul_alg<double, enumMatMult::Default>(
+    const Matrix2x<double> &, const Matrix2x<double> &);
 template Matrix2x<mfloat> mutils::matrix_mul_alg<mfloat, enumMatMult::Default>(
     const Matrix2x<mfloat> &, const Matrix2x<mfloat> &);
 template Matrix2x<mdouble> mutils::matrix_mul_alg<mdouble, enumMatMult::Default>(
     const Matrix2x<mdouble> &, const Matrix2x<mdouble> &);
 
+template Matrix2x<float> mutils::matrix_mul_alg<float, enumMatMult::Binet>(
+    const Matrix2x<float> &, const Matrix2x<float> &);
+template Matrix2x<double> mutils::matrix_mul_alg<double, enumMatMult::Binet>(
+    const Matrix2x<double> &, const Matrix2x<double> &);
 template Matrix2x<mfloat> mutils::matrix_mul_alg<mfloat, enumMatMult::Binet>(
     const Matrix2x<mfloat> &, const Matrix2x<mfloat> &);
 template Matrix2x<mdouble> mutils::matrix_mul_alg<mdouble, enumMatMult::Binet>(
     const Matrix2x<mdouble> &, const Matrix2x<mdouble> &);
 
+template Matrix2x<float> mutils::matrix_mul_alg<float, enumMatMult::Strassen>(
+    const Matrix2x<float> &, const Matrix2x<float> &);
+template Matrix2x<double> mutils::matrix_mul_alg<double, enumMatMult::Strassen>(
+    const Matrix2x<double> &, const Matrix2x<double> &);
 template Matrix2x<mfloat> mutils::matrix_mul_alg<mfloat, enumMatMult::Strassen>(
     const Matrix2x<mfloat> &, const Matrix2x<mfloat> &);
 template Matrix2x<mdouble> mutils::matrix_mul_alg<mdouble, enumMatMult::Strassen>(
     const Matrix2x<mdouble> &, const Matrix2x<mdouble> &);
 
+template Matrix2x<float> mutils::matrix_mul_alg<float, enumMatMult::Laderman>(
+    const Matrix2x<float> &, const Matrix2x<float> &);
+template Matrix2x<double> mutils::matrix_mul_alg<double, enumMatMult::Laderman>(
+    const Matrix2x<double> &, const Matrix2x<double> &);
 template Matrix2x<mfloat> mutils::matrix_mul_alg<mfloat, enumMatMult::Laderman>(
     const Matrix2x<mfloat> &, const Matrix2x<mfloat> &);
 template Matrix2x<mdouble> mutils::matrix_mul_alg<mdouble, enumMatMult::Laderman>(
